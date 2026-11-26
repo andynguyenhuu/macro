@@ -9,11 +9,13 @@ import {
   createSignal,
   ErrorBoundary,
   type JSX,
+  onCleanup,
   Show,
   Suspense,
 } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { createMobileToastSwipe } from './create-mobile-toast-swipe';
+import { forgetClosedToasts } from './Toast';
 
 const ImportJobsTray = lazyNamed(
   () => import('@app/features/import-jobs/import-jobs'),
@@ -47,6 +49,7 @@ function MobileToastStack(props: {
 }
 
 export function ToastRegion() {
+  onCleanup(forgetClosedToasts);
   const mobileSwipe = createMobileToastSwipe();
   const [mobileTransientStack, setMobileTransientStack] =
     createSignal<HTMLDivElement>();
