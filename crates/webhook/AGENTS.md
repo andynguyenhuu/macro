@@ -29,7 +29,7 @@ before changing ingestion or delivery behavior.
   nobody else gets one, and the persisted envelope never does. See README's "Live event stream and resuming".
 - `src/inbound/worker.rs`: the SQS delivery worker.
 - `src/outbound/http_delivery.rs`: signed HTTPS POST to the webhook endpoint.
-- `src/domain/blocked_address.rs`: the one blocked-address classifier, used by
+- `src/domain/blocked_address.rs`: reexports the shared `egress_guard` classifier, used by
   create/patch validation and outbound delivery. `src/outbound/address_guard.rs`
   is the connect-time resolver that enforces it; never add a second
   classifier or a preflight-only check.
