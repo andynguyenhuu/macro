@@ -19,7 +19,7 @@ import {
   Show,
   untrack,
 } from 'solid-js';
-import { OutlookBetaBadge } from './OutlookBetaBadge';
+import { BetaBadge } from './BetaBadge';
 
 /** What the person came to connect, named by the entry point they used. */
 export type ConnectPurpose = 'email' | 'calendar';
@@ -111,7 +111,7 @@ export function EmailProviderDialog(
                 onClick={() => props.onSelect('OUTLOOK')}
               >
                 {t('imap.outlook')}
-                <OutlookBetaBadge />
+                <BetaBadge />
               </Button>
             </Show>
             <Show when={props.imapAvailable}>
@@ -121,6 +121,7 @@ export function EmailProviderDialog(
                 onClick={() => props.onSelect('IMAP')}
               >
                 {t('imap.otherProvider')}
+                <BetaBadge />
               </Button>
             </Show>
           </Show>
