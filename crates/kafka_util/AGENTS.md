@@ -19,6 +19,13 @@ environments, with trace propagation and typed grouped/ungrouped consumers.
 ## Scope
 
 - Owns transport mechanics, not domain event decoding or retry policy.
+- Grouped consumers mark records handled (`mark_handled`, an in-memory stored
+  offset); the client commits the marks every second, on revocation and when
+  the consumer is dropped. Never commit per record: an async commit per record
+  queued one request each behind a backlog until the email focus worker ran out
+  of memory (1.27 GiB draining 1M records in a local test, 15 MiB marking).
+- Read-ahead is bounded by default (`Prefetch::DEFAULT`); a group opts out with
+  `Prefetch::Unbounded` only after measuring it needs the throughput.
 - `Ungrouped` always uses manual assignment with automatic commits/stores off.
 - Used by `macro_event_broker` and other domain Kafka adapters.
 
@@ -26,17 +33,26 @@ environments, with trace propagation and typed grouped/ungrouped consumers.
 
 - `cargo test -p kafka_util` (`SQLX_OFFLINE` unset).
 - The in-process librdkafka mock broker tests verify statistics, uncommitted
-  application offsets and the bounded prefetch; no external Kafka/Docker setup
-  is needed.
+  application offsets, marks committed on the timer and on close, and the
+  bounded prefetch; no external Kafka/Docker setup is needed. The mock broker
+  refuses commits while a group rebalances (real Kafka accepts them), so prove
+  commits on revocation against a real broker.
 
 ## Gotchas
 
+- A dropped grouped consumer closes: it commits its marks and leaves the
+  group, blocking the thread until done. Drop it before the process exits; a
+  member killed without closing replays about a second of handled records, more
+  while the group rebalances or its coordinator isn't answering commits.
+- Mark each partition's records in received order. The client commits a mark
+  only above the committed offset, and closing hung in tests after a mark moved
+  back below an earlier one.
 - Statistics callbacks run while polling, not independently of consumption.
   Health reporters must detect stale samples rather than repeating old zero lag.
 - A grouped consumer reads all its partitions from one local queue, and
   librdkafka's queue limits apply to that queue as a whole. With the defaults a
   backlogged partition puts up to 100,000 records ahead of every other
-  partition's; `GroupName::PREFETCH` bounds it per group. A bounded queue also
+  partition's; `GroupName::PREFETCH` bounds it per group, to 500 by default. A bounded queue also
   caps how fast quick records drain, about one fetch per partition per
   `BOUNDED_FETCH_QUEUE_BACKOFF_MS`, and a record batch larger than the fetch
   size is still fetched whole.
