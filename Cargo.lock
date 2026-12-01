@@ -11772,6 +11772,7 @@ dependencies = [
  "mailparse",
  "models_email",
  "nom 8.0.0",
+ "proptest",
  "quick-xml",
  "regex",
  "reqwest 0.13.4",
