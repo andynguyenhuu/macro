@@ -1,0 +1,66 @@
+id: kms-only-through-macro-kms
+language: rust
+severity: error
+message: Encrypt secrets through `crates/macro_kms`, not `aws_sdk_kms` or `aes_gcm` directly (CS-72).
+note: |-
+  Every stored secret is bound to a `macro_kms::Purpose`, whose registry pins
+  the exact KMS encryption context and AES-GCM associated data its rows were
+  written with. A hand-written cipher spells those its own way, and a spelling
+  that drifts is a row nothing can decrypt again. Add a `Purpose` variant and
+  use `DirectCipher`, `EnvelopeCipher` or `DataKeyWrapper`; wire `AwsKms` in
+  the composition root. The ignores below are the copies still to migrate:
+  each migration PR deletes its own line.
+files:
+  - crates/**
+  - services/**
+ignores:
+  - '**/test.rs'
+  - '**/tests.rs'
+  - '**/test/**'
+  - '**/tests/**'
+  - crates/macro_kms/**
+  # WhatsApp wire-protocol crypto, not stored secrets.
+  - crates/whatsmeow/**
+  - crates/whatsapp_fake_server/**
+  # LocalStack key provisioning.
+  - tooling/xtask/**
+  # remove when migrated: cursor_api_key (PR 4)
+  - crates/cursor_api_key/src/cipher.rs
+  - services/agent_harness_service/src/lib.rs
+  - services/agent_harness_service/src/public_mcp.rs
+  - services/authentication_service/src/server.rs
+  # remove when migrated: Microsoft refresh tokens (PR 5)
+  - services/authentication_service/src/microsoft_token_cipher.rs
+  # remove when migrated: codex_connection (PR 6)
+  - crates/codex_connection/src/outbound/cipher.rs
+  # remove when migrated: whatsapp_store_pg (PR 7)
+  - crates/whatsapp_store_pg/src/cipher.rs
+  - crates/whatsapp_store_pg/src/kms.rs
+  - crates/whatsapp_store_pg/src/kms/fake.rs
+  - services/whatsapp_session_service/src/main.rs
+  # remove when migrated: team_agents proxy credentials (PR 8, lands with #12800)
+  - crates/team_agents/src/outbound/kms_proxy_credentials.rs
+  # remove when migrated: connectors API app grants (PR 9, lands with #12033)
+  - crates/connectors/src/outbound/native_api/cipher.rs
+  # remove when migrated: static AES keys, no KMS; moving them re-encrypts rows (D5)
+  - crates/connectors/src/outbound/native/pg_server_repo.rs
+  - crates/granola_sync/src/outbound/pg_repo.rs
+rule:
+  any:
+    - kind: scoped_identifier
+      regex: ^(aws_sdk_kms|aes_gcm)\b
+      not:
+        any:
+          - inside:
+              kind: scoped_identifier
+          - inside:
+              kind: use_declaration
+              stopBy: end
+    - kind: scoped_type_identifier
+      regex: ^(aws_sdk_kms|aes_gcm)\b
+      not:
+        inside:
+          kind: use_declaration
+          stopBy: end
+    - kind: use_declaration
+      regex: ^(pub(\([^)]*\))? )?use (aws_sdk_kms|aes_gcm)\b
