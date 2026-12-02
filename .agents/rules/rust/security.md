@@ -19,7 +19,8 @@ Authorization and permission checks in backend code.
 - **CS-38** Tool responses must be valid members of the message chain — include
   `tool_call_id` and required chain metadata.
 - **CS-39** Pin third-party GitHub Actions to a commit SHA, not a movable tag.
-- **CS-72** Store user or third-party secrets only through `crates/macro_kms`:
+- **CS-72** Store user or third-party secrets only through `crates/macro_kms`,
+  modelled on `crates/agent_api_keys` (`outbound/kms.rs`, `outbound/pg.rs`):
   add a `Purpose` variant, bind the owner in its `EncryptionContext`, and store
   `KmsCiphertext`/`SealedEnvelope` columns with `kms_key_id` and
   `encryption_version`. Use `DirectCipher` for secrets under 4 KB and
