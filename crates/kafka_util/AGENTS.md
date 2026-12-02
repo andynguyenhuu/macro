@@ -26,6 +26,9 @@ environments, with trace propagation and typed grouped/ungrouped consumers.
   the consumer is dropped. Never commit per record: an async commit per record
   queued one request each behind a backlog until the email focus worker ran out
   of memory (1.27 GiB draining 1M records in a local test, 15 MiB marking).
+  The one exception is a consumer whose replay starts work it can't
+  deduplicate, such as the agent harness's commands and the agent trigger
+  consumers: it commits each record synchronously (`commit_handled`).
   A consumer that finishes records out of order tracks them itself and
   marks a partition's next offset (`mark_position`), as the search
   processing service's offset ledger does.
