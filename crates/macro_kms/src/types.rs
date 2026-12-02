@@ -141,6 +141,14 @@ impl KmsCiphertext {
         Self(bytes)
     }
 
+    /// Arbitrary bytes standing in for a KMS blob, for callers' tests whose
+    /// fakes never decrypt. Production code gets one only from KMS or a row.
+    #[cfg(any(test, feature = "fake"))]
+    #[must_use]
+    pub fn for_tests(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
     /// The blob, to bind into its column.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
