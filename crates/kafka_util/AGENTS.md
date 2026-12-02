@@ -10,7 +10,8 @@ environments, with trace propagation and typed grouped/ungrouped consumers.
 - `src/lib.rs`: group markers, assignment, publish/receive and configuration.
 - `src/msk_iam.rs`: OAuth token refresh; statistics observers must preserve it.
 - `src/statistics.rs`: opt-in callbacks for ungrouped consumers, without changing
-  assignment or commit behavior, and the warning for refused commits.
+  assignment or commit behavior, the warning for refused commits, and the
+  partitions a member lost (`take_revoked`).
   Observers must not block or log raw statistics.
 - `src/progress.rs`: per-partition position and backlog from a sample, and
   `assess`, whether a consumer is progressing (fresh sample, brokers up,
@@ -46,10 +47,16 @@ environments, with trace propagation and typed grouped/ungrouped consumers.
   member killed without closing replays about a second of handled records, more
   while the group rebalances or its coordinator isn't answering commits.
 - No caller sees a timer, revocation or close commit: `StatisticsContext`
-  logs one the broker refuses ("Kafka refused a commit of marked records").
-- `mark_handled` returns whether the client stored the mark; a consumer that
-  remembers its marks forgets a refused one, since the client forgets its
-  stored marks for a partition it loses.
+  logs one the broker refuses ("Kafka refused a commit of marked records"),
+  naming up to ten refused partitions. A close commit's result can go
+  unlogged: rust-rdkafka stops serving callbacks once the client says it
+  closed.
+- A consumer that keeps its own record of what it marked, or of records still
+  in flight, forgets a partition's once `take_revoked` names it (call it after
+  each receive): the client forgets its marks for a lost partition, and the
+  partition comes back at the group's committed offset, which another member
+  may have moved. A refused mark (`mark_handled` returns false) is not enough:
+  a partition can be lost and come back with no mark attempted in between.
 - Mark each partition's records in received order. The client commits a mark
   only above the committed offset, and closing hung in tests after a mark moved
   back below an earlier one.
