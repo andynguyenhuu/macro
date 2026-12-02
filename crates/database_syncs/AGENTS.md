@@ -108,5 +108,5 @@ minutes and Notion every 30.
 ## Related
 
 - Rules: `.agents/rules/rust/architecture.md`, `.agents/rules/observability.md`
-  (span `database_sync.run`) · Skill: `database-core` · Docs:
+  (span `database_sync.run`) · Skill: `database-pattern` · Docs:
   `docs/agent-guide/databases.md` (Synced tables)

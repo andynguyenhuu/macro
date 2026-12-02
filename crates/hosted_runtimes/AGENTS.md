@@ -234,4 +234,4 @@ read it before changing behaviour.
 - Docs: [Macro computers](../../docs/architecture/macro-computers.md) ·
   [setup trace runbook](../../docs/runbooks/computer-setup-traces.md) ·
   [overcommit runbook](../../docs/runbooks/computer-overcommit.md) ·
-  Skill: `hexagonal-pattern`
+  Skill: `hex-pattern`
