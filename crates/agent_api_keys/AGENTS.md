@@ -7,7 +7,7 @@ agent on an Anthropic or OpenAI model can have one; while it fits, every turn
 of the agent runs on it instead of Macro's allowance. See the crate doc in
 `src/lib.rs`.
 
-Role model for `encrypted-db-pattern` (CS-72); keep it exemplary, change the skill
+Role model for `pattern-encrypted-db` (CS-72); keep it exemplary, change the skill
 when you change the shape.
 
 ## Start here
