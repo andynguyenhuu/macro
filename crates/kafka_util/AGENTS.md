@@ -64,9 +64,9 @@ environments, with trace propagation and typed grouped/ungrouped consumers.
   may have moved. A refused mark (`mark_handled` or `mark_position` returns
   false) is not enough: a partition can be lost and come back with no mark
   attempted in between.
-- Mark each partition's records in received order. The client commits a mark
-  only above the committed offset, and closing hung in tests after a mark moved
-  back below an earlier one.
+- Mark each partition's records in received order. A mark below the group's
+  committed offset can be committed, moving the group back, and closing hung
+  in tests after a mark moved back below an earlier one.
 - Statistics callbacks run while polling, not independently of consumption.
   Health reporters must detect stale samples rather than repeating old zero lag.
 - A grouped consumer reads all its partitions from one local queue, and
