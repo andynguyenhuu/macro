@@ -12650,6 +12650,10 @@
       "crates/macro_event_topics",
       "crates/workspace-hack"
     ],
+    "macro_kms": [
+      "crates/macro_kms",
+      "crates/workspace-hack"
+    ],
     "macro_middleware": [
       "crates/activity",
       "crates/agent",
