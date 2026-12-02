@@ -13,8 +13,8 @@ OpenSearch, and exposes backfill HTTP routes for each.
   running/monitoring instructions. Read it before changing this service.
 - `src/domain/service.rs` + `src/domain/ports.rs`: the `BackfillService`
   orchestrator — the single inbound contract for HTTP handlers.
-- `src/inbound/kafka_consumer.rs`: live event decoding, ordering, commit, and
-  retry logic.
+- `src/inbound/kafka_consumer.rs`: live event decoding, ordering, offset
+  marks, and retry logic.
 - `src/process/`: indexing logic shared by the SQS and Kafka inbound adapters.
 - `src/api/internal/backfill.rs`: the backfill HTTP handlers (thin
   pass-throughs to the orchestrator).
@@ -41,16 +41,16 @@ OpenSearch, and exposes backfill HTTP routes for each.
 
 - Deployment never creates OpenSearch indices/aliases — provision and verify
   the alias manually first (README "Agent-session indexing and rollout").
-- Kafka offsets commit on in-memory handoff, not after OpenSearch write —
-  there is a crash-loss window; recovery is the backfill routes. An event
-  whose attempts fail is replayed from the search event queue
+- Each partition is marked handled up to its first record no worker started
+  (`inbound/kafka_consumer/offsets.rs`, `kafka_util`'s `mark_position`), not
+  after the OpenSearch write: a crash loses the records workers were
+  processing; recovery is the backfill routes. Workers must report every
+  record they start and finish, once per delivery, or the marks stall or
+  pass queued records. Never mark back to a started record: one that hangs
+  or kills its worker would then be retried on every stop. An event whose
+  attempts fail is replayed from the search event queue
   (`inbound/kafka_consumer/replay.rs`): a handler must return its error, never
   log and succeed, or the failure is counted as indexed and never replayed.
-  A graceful stop commits each partition it still owns back to its first
-  record no worker started (`inbound/kafka_consumer/offsets.rs`), so workers
-  must report every record they start and finish, once per delivery. Never
-  rewind to a started record: one that hangs or kills its worker would then
-  be retried on every stop.
 - Each lane (`email`, `live`) is its own group member with its own poll loop
   and workers (README "Kafka Delivery Contract"); a topic added to
   `DeclaredMacroEvent` must join one lane's `declare_topics!` too. A stopping
@@ -70,7 +70,7 @@ OpenSearch, and exposes backfill HTTP routes for each.
   topic's backlog. Throughput comes from the workers, not the prefetch, so
   raising the bound only drains quick events faster, at the cost of that
   wait.
-- `changes_search_index` commits events that change nothing indexed before
+- `changes_search_index` marks events that change nothing indexed before
   any reread claim; an event filtered later, in a worker, would hold the claim
   and absorb a later event that does change something.
 - Every outcome goes through `record_outcome`, which also feeds the freshness

@@ -26,6 +26,9 @@ environments, with trace propagation and typed grouped/ungrouped consumers.
   the consumer is dropped. Never commit per record: an async commit per record
   queued one request each behind a backlog until the email focus worker ran out
   of memory (1.27 GiB draining 1M records in a local test, 15 MiB marking).
+  A consumer that finishes records out of order tracks them itself and
+  marks a partition's next offset (`mark_position`), as the search
+  processing service's offset ledger does.
 - Read-ahead is bounded by default (`Prefetch::DEFAULT`); a group opts out with
   `Prefetch::Unbounded` only after measuring it needs the throughput.
 - `Ungrouped` always uses manual assignment with automatic commits/stores off.
