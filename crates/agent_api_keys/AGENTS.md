@@ -7,6 +7,9 @@ agent on an Anthropic or OpenAI model can have one; while it fits, every turn
 of the agent runs on it instead of Macro's allowance. See the crate doc in
 `src/lib.rs`.
 
+Role model for `encrypted-db-pattern`; keep it exemplary, change the skill
+when you change the shape.
+
 ## Start here
 
 - `src/domain/service.rs`: the policy — which agents take a key, the paid-plan
@@ -32,7 +35,8 @@ of the agent runs on it instead of Macro's allowance. See the crate doc in
 
 ## Boundaries
 
-- Depends on: `cursor_api_key` (the `KmsCiphertexts` seam and its CMK),
+- Depends on: `macro_kms` (`DirectCipher`, `Purpose::AgentApiKey`; the
+  Cursor key's CMK),
   `ai_billing` (plans).
 - Used by: `authentication_service` (save/remove routes, encrypts),
   `agent_harness_service` (decrypt-only, for turns; composes one

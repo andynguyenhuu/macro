@@ -159,7 +159,7 @@ async fn run_server() -> anyhow::Result<()> {
         config.cursor_api_key_kms_key_id()?,
     );
     let cursor_api_key_cipher = Arc::new(cursor_api_key::cipher::KmsCursorApiKeyCipher::new(
-        cursor_kms.clone(),
+        cursor_kms,
     )) as Arc<dyn cursor_api_key::cipher::CursorApiKeyCipher>;
 
     let internal_api_key = config.internal_api_key.clone();
@@ -994,7 +994,10 @@ async fn run_server() -> anyhow::Result<()> {
 
     let agent_api_keys = Arc::new(agent_api_keys::domain::AgentKeyService::new(
         agent_api_keys::outbound::PgAgentKeyRepo::new(db.clone()),
-        agent_api_keys::outbound::KmsAgentKeyCipher::new(cursor_kms),
+        agent_api_keys::outbound::KmsAgentKeyCipher::writer(
+            macro_kms::AwsKms::new(&aws_config),
+            config.cursor_api_key_kms_key_id()?.parse()?,
+        ),
         agent_api_keys::outbound::EntitlementKeyPlans::new(
             ai_billing::outbound::RolesTeamsEntitlementSource::new(
                 user_roles_and_permissions_service.clone(),
