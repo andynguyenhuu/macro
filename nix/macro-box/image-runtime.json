@@ -1,6 +1,6 @@
 {
-  "version": null,
-  "sourceSha": "4e33d861de84b71609bb77eaabbe1d7ef4a5c3d6",
-  "digest": "35a0d18afe81519e4fde9a1039b0fc53b305e65e1686682ddd5268bd91d36d0d",
-  "drvPath": "/nix/store/29qavsiklm0lrrhr8d1y2xpj626xwii8-macro-agent-runtime-0.0.0.drv"
+  "version": "2.0.5",
+  "sourceSha": "3e8307c802212c520d41b30e466dc37bebbabe1b",
+  "digest": "fbc82f4c93ef71cdcfff3f339c59481295335857df2d35023d0ac69e1bfaca50",
+  "drvPath": "/nix/store/wnfq4cn0rcyaj08cq0mh4gqrafcakgdm-macro-agent-runtime-0.0.0.drv"
 }

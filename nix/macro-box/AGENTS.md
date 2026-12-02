@@ -512,8 +512,8 @@ existing credentials: no new pairing and no Claude login.
   (`builtins.getFlake "github:macro-inc/macro/<sourceSha>"`): the
   repository is public, so no credentials are needed, and the first
   evaluation on a machine downloads that commit's source once (~500 MB in
-  the store). `version` is `null` while the pin is a `main` commit that was
-  never released (the first pin predates the first release). A released
+  the store). `version` is `null` only for a `main` commit that was never
+  released. A released
   pin also ships `identity` (`<sourceSha>:<digest>`, linked beside the
   release's files), so the updater answers the rollout's request for that
   release as already ready on a computer still on its image; an unreleased
