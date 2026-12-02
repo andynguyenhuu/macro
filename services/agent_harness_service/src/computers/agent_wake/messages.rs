@@ -4,10 +4,10 @@
 //!
 //! A teammate is woken for a message it is mentioned in (any parent), and in
 //! a channel it is in, for a direct message or a reply in a thread it posted
-//! in; never for its own message. Offsets are committed once a message's
-//! wakes have started; the wakes run beside the consumer, bounded and with a
-//! deadline, and are retried a few times. A lookup that keeps failing is
-//! logged and skipped.
+//! in; never for its own message. A message is marked handled once its
+//! wakes have started, and the client commits the marks every second; the
+//! wakes run beside the consumer, bounded and with a deadline, and are
+//! retried a few times. A lookup that keeps failing is logged and skipped.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,8 +20,6 @@ use macro_user_id::user_id::MacroUserIdStr;
 use messages::domain::events::MessagePostedMetadata;
 use messages::domain::models::MessageParent;
 use messages::outbound::broker::{MessageMacroEvent, MessageTopicEvent};
-use rdkafka::consumer::CommitMode;
-use rdkafka::message::BorrowedMessage;
 use tokio_retry::{Retry, strategy::ExponentialBackoff};
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument as _;
@@ -243,21 +241,11 @@ pub async fn run<Waker: AgentWaker>(
                             tracing::error!(error = ?error, "dropping undecodable message event");
                         }
                     }
-                    commit(&consumer, kafka_message);
+                    consumer.inner().mark_handled(kafka_message);
                 }
                 .instrument(span)
                 .await;
             }
         }
     }
-}
-
-fn commit(consumer: &WakeConsumer, message: &BorrowedMessage<'_>) {
-    consumer
-        .inner()
-        .commit_message(message, CommitMode::Async)
-        .inspect_err(|error| {
-            tracing::warn!(error = ?error, "failed to commit teammate wake offset");
-        })
-        .ok();
 }
