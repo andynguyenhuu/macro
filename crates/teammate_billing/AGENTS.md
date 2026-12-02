@@ -46,4 +46,4 @@ finish.
 ## Related
 
 - Rules: `.agents/rules/rust/architecture.md`, `.agents/rules/observability.md`
-  · Skill: `hex-pattern`
+  · Skill: `pattern-hex`

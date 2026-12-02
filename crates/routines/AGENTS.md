@@ -61,4 +61,4 @@ credential, so a routine `CreateRoutine` makes is always top-level, and
 
 ## Related
 
-- Skill: `ai-tool-pattern` · Rules: `.agents/rules/rust/architecture.md`
+- Skill: `pattern-ai-tool` · Rules: `.agents/rules/rust/architecture.md`
