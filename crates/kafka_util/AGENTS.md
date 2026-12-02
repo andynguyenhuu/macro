@@ -48,7 +48,10 @@ environments, with trace propagation and typed grouped/ungrouped consumers.
 - A dropped grouped consumer closes: it commits its marks and leaves the
   group, blocking the thread until done. Drop it before the process exits; a
   member killed without closing replays about a second of handled records, more
-  while the group rebalances or its coordinator isn't answering commits.
+  while the group rebalances or its coordinator isn't answering commits. On a
+  partition with no committed offset yet, a `Latest` group's member killed
+  before its first commit resumes at the newest record instead, skipping what
+  it received.
 - No caller sees a timer, revocation or close commit: `StatisticsContext`
   logs one the broker refuses ("Kafka refused a commit of marked records"),
   naming up to ten refused partitions. A close commit's result can go
@@ -58,8 +61,9 @@ environments, with trace propagation and typed grouped/ungrouped consumers.
   in flight, forgets a partition's once `take_revoked` names it (call it after
   each receive): the client forgets its marks for a lost partition, and the
   partition comes back at the group's committed offset, which another member
-  may have moved. A refused mark (`mark_handled` returns false) is not enough:
-  a partition can be lost and come back with no mark attempted in between.
+  may have moved. A refused mark (`mark_handled` or `mark_position` returns
+  false) is not enough: a partition can be lost and come back with no mark
+  attempted in between.
 - Mark each partition's records in received order. The client commits a mark
   only above the committed offset, and closing hung in tests after a mark moved
   back below an earlier one.
