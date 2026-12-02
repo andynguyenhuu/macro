@@ -12,6 +12,7 @@ fake = []
 aes-gcm = { workspace = true }
 async-trait = { workspace = true }
 aws-sdk-kms = { workspace = true }
+macro_aws_config = { path = "../macro_aws_config" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
