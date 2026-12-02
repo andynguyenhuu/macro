@@ -10,8 +10,9 @@ environments, with trace propagation and typed grouped/ungrouped consumers.
 - `src/lib.rs`: group markers, assignment, publish/receive and configuration.
 - `src/msk_iam.rs`: OAuth token refresh; statistics observers must preserve it.
 - `src/statistics.rs`: opt-in callbacks for ungrouped consumers, without changing
-  assignment or commit behavior, the warning for refused commits, and the
-  partitions a member lost (`take_revoked`).
+  assignment or commit behavior, the warning for refused commits, the
+  partitions a member lost (`take_revoked`), and those not marked since they
+  were assigned (`Unmarked`).
   Observers must not block or log raw statistics.
 - `src/progress.rs`: per-partition position and backlog from a sample, and
   `assess`, whether a consumer is progressing (fresh sample, brokers up,
@@ -23,9 +24,11 @@ environments, with trace propagation and typed grouped/ungrouped consumers.
 - Owns transport mechanics, not domain event decoding or retry policy.
 - Grouped consumers mark records handled (`mark_handled`, an in-memory stored
   offset); the client commits the marks every second, on revocation and when
-  the consumer is dropped. Never commit per record: an async commit per record
-  queued one request each behind a backlog until the email focus worker ran out
-  of memory (1.27 GiB draining 1M records in a local test, 15 MiB marking).
+  the consumer is dropped, and at once, asynchronously, at a partition's
+  first mark since it was assigned (`commit_first_mark`, which commits the
+  client's marks, never a given offset). Never commit per record: an
+  async commit per record queued one request each behind a backlog until the
+  email focus worker ran out of memory (1.27 GiB draining 1M records in a local test, 15 MiB marking).
   The one exception is a consumer whose replay starts work it can't
   deduplicate, such as the agent harness's commands and the agent trigger
   consumers: it commits each record synchronously (`commit_handled`).
@@ -41,8 +44,8 @@ environments, with trace propagation and typed grouped/ungrouped consumers.
 
 - `cargo test -p kafka_util` (`SQLX_OFFLINE` unset).
 - The in-process librdkafka mock broker tests verify statistics, uncommitted
-  application offsets, marks committed on the timer and on close, and the
-  bounded prefetch; no external Kafka/Docker setup is needed. The mock broker
+  application offsets, marks committed on the timer, at a partition's first
+  mark and on close, and the bounded prefetch; no external Kafka/Docker setup is needed. The mock broker
   refuses commits while a group rebalances (real Kafka accepts them), so prove
   commits on revocation against a real broker.
 
@@ -53,9 +56,10 @@ environments, with trace propagation and typed grouped/ungrouped consumers.
   member killed without closing replays about a second of handled records, more
   while the group rebalances or its coordinator isn't answering commits. On a
   partition with no committed offset yet, a `Latest` group's member killed
-  before its first commit resumes at the newest record instead, skipping what
-  it received.
-- No caller sees a timer, revocation or close commit: `StatisticsContext`
+  before its first mark's commit lands resumes at the newest record instead,
+  skipping what it received; committing that mark at once keeps the window
+  as short as committing each record did.
+- No caller sees a timer, first-mark, revocation or close commit: `StatisticsContext`
   logs one the broker refuses ("Kafka refused a commit of marked records"),
   naming up to ten refused partitions. A close commit's result can go
   unlogged: rust-rdkafka stops serving callbacks once the client says it
