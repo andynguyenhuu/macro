@@ -59,7 +59,10 @@ fn grouped_config_commits_only_marked_offsets_on_a_timer() {
     let config = grouped_config::<TestConsumerGroup>("broker:9092");
 
     assert_eq!(config.get("enable.auto.commit"), Some("true"));
-    assert_eq!(config.get("auto.commit.interval.ms"), Some(COMMIT_INTERVAL_MS));
+    assert_eq!(
+        config.get("auto.commit.interval.ms"),
+        Some(COMMIT_INTERVAL_MS)
+    );
     assert_eq!(config.get("enable.auto.offset.store"), Some("false"));
 }
 
@@ -358,7 +361,12 @@ async fn a_position_past_the_log_is_reset_and_counted() {
 const MARK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Publishes `count` records to each of `topic`'s `partitions`.
-async fn publish(cluster: &MockCluster<'_, rdkafka::producer::DefaultProducerContext>, topic: &str, partitions: i32, count: usize) {
+async fn publish(
+    cluster: &MockCluster<'_, rdkafka::producer::DefaultProducerContext>,
+    topic: &str,
+    partitions: i32,
+    count: usize,
+) {
     let producer: FutureProducer = ClientConfig::new()
         .set("bootstrap.servers", cluster.bootstrap_servers())
         .create()
@@ -470,9 +478,7 @@ async fn the_timer_commits_marked_records_only() {
             .expect("message");
         // The last two records are received but not marked.
         if offset < 3 {
-            consumer
-                .store_offset_from_message(&message)
-                .expect("mark");
+            consumer.store_offset_from_message(&message).expect("mark");
         }
     }
 

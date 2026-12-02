@@ -10,7 +10,8 @@ environments, with trace propagation and typed grouped/ungrouped consumers.
 - `src/lib.rs`: group markers, assignment, publish/receive and configuration.
 - `src/msk_iam.rs`: OAuth token refresh; statistics observers must preserve it.
 - `src/statistics.rs`: opt-in callbacks for ungrouped consumers, without changing
-  assignment or commit behavior. Observers must not block or log raw statistics.
+  assignment or commit behavior, and the warning for refused commits.
+  Observers must not block or log raw statistics.
 - `src/progress.rs`: per-partition position and backlog from a sample, and
   `assess`, whether a consumer is progressing (fresh sample, brokers up,
   partitions caught up or advancing). The webhook stream's heartbeat and the
@@ -44,6 +45,11 @@ environments, with trace propagation and typed grouped/ungrouped consumers.
   group, blocking the thread until done. Drop it before the process exits; a
   member killed without closing replays about a second of handled records, more
   while the group rebalances or its coordinator isn't answering commits.
+- No caller sees a timer, revocation or close commit: `StatisticsContext`
+  logs one the broker refuses ("Kafka refused a commit of marked records").
+- `mark_handled` returns whether the client stored the mark; a consumer that
+  remembers its marks forgets a refused one, since the client forgets its
+  stored marks for a partition it loses.
 - Mark each partition's records in received order. The client commits a mark
   only above the committed offset, and closing hung in tests after a mark moved
   back below an earlier one.
