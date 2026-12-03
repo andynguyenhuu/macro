@@ -214,7 +214,11 @@ export type { Project } from './entities/projects/project';
 export type { PropertyDefinition } from './entities/properties/property-definition';
 export type { PropertyOption } from './entities/properties/property-option';
 export type { CreatedEntity } from './entities/routines/namespace';
-export type { RoutineRun, RoutineTemplate } from './entities/routines/routine';
+export type {
+  RoutineRun,
+  RoutineTemplate,
+  RoutineTemplateUpdate,
+} from './entities/routines/routine';
 export type { Task } from './entities/tasks/task';
 export type { Team } from './entities/teams/team';
 export {
