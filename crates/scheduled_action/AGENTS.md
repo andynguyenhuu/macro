@@ -456,8 +456,10 @@ each run.
   accepted and ignored, and `previous`, the snapshot at the accepted version),
   ignores it (`template_ignored_version`, until the next version) or accepts
   it: an ordinary update of the routine, then `template_version` is recorded.
-  All three are owner-only and behind the sharing flag. Unsharing deletes the
-  history, so a re-shared template starts again at version 1.
+  All three are owner-only and behind the sharing flag. The kept versions
+  belong to the source routine and outlive unsharing: sharing again continues
+  from the latest one (the same version for an unchanged snapshot, else the
+  next), so derived routines keep their place.
 - Event triggers follow the owner's `enable-event-routines` PostHog flag
   (`domain/event_rollout.rs`): saving one needs it, and dispatch cancels runs
   (`NotEnabled`) for owners without it. Pausing an event routine never needs
