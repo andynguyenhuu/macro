@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { Room } from '@livekit/rtc-node';
 import type { Clock } from '@macro-inc/muppet/utilities/time';
 import { state as makeState } from '../../../context/state.ts';
+import { created, type Digest } from '../../jobs/digest.ts';
 import { ringMs } from '../arbiter.ts';
 import type { BrainNeeds } from '../brain.ts';
 import { callsPaths } from '../config.ts';
@@ -26,6 +27,7 @@ import {
   refusal,
   refusalExits,
 } from '../macro.ts';
+import type { JobFeed } from '../news.ts';
 import { stubBrain } from '../replay.ts';
 import type { RoomHandlers } from '../room.ts';
 import { CallEvent, type NewPlaceRow, type Placed } from '../types.ts';
@@ -135,8 +137,14 @@ const harness = (
     readonly files?: Readonly<Record<string, string>>;
     readonly playout?: Promise<void>;
     readonly monotonic?: () => number;
+    readonly jobs?: JobFeed;
   } = {}
 ) => {
+  /** What the session was told of the agent's work: news ids and kinds, and whether it may speak up. */
+  const notified: {
+    readonly news: readonly string[];
+    readonly speakUp: boolean;
+  }[] = [];
   const events: CallEvent[] = [];
   const files = new Map(Object.entries(options.files ?? {}));
   const printed: string[] = [];
@@ -240,6 +248,7 @@ const harness = (
       captured.brain = needs;
       return stubBrain(() => undefined);
     },
+    jobs: options.jobs,
     livekit: async () => ({
       room: (_room, _emit, handlers) => {
         captured.handlers = handlers;
@@ -267,6 +276,12 @@ const harness = (
           },
           gone: (who) => {
             heard.push(`gone:${who}`);
+          },
+          notify: (news, speakUp) => {
+            notified.push({
+              news: news.map(({ id, kind }) => `${id}:${kind}`),
+              speakUp,
+            });
           },
           close: async () => {
             counts.closed++;
@@ -304,6 +319,7 @@ const harness = (
     counts,
     spans,
     captured,
+    notified,
     settle,
     run: (input: Partial<JoinInput> = {}) =>
       joinCall(ports, { kind: 'channel', id: 'ch-1', ...input }),
@@ -608,4 +624,87 @@ test('a join by hand has no call id until the room: its events start there', asy
   h.signals.get('SIGTERM')?.();
   await over;
   expect(h.appraised[0]?.channelId).toBeUndefined();
+});
+
+/** A digest in a given state, as the job runner leaves it. */
+const job = (
+  id: string,
+  status: Digest['status'],
+  channelId?: string
+): Digest => ({
+  ...created({
+    id,
+    label: `job ${id}`,
+    request: 'do it',
+    now: at,
+    ...(channelId === undefined ? {} : { asker: { channelId } }),
+  }),
+  status,
+});
+
+/** Jobs that change when the test says: `set` replaces them and says "look again". */
+const jobFeed = (first: readonly Digest[]) => {
+  let digests = first;
+  let wake: (() => void) | undefined;
+  const feed: JobFeed = {
+    list: async () => digests,
+    changes: () => ({
+      [Symbol.asyncIterator]: () => ({
+        next: async () => {
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+          return { done: false, value: undefined };
+        },
+      }),
+    }),
+  };
+  return {
+    feed,
+    set: (next: readonly Digest[]) => {
+      digests = next;
+      wake?.();
+    },
+  };
+};
+
+test("news of this call's work reaches the session: what it handed off, and what was asked in its channel; others' work stays out", async () => {
+  const jobs = jobFeed([
+    job('asked', 'running', 'ch-1'),
+    job('other', 'running', 'ch-2'),
+  ]);
+  const h = harness({ jobs: jobs.feed });
+  const over = h.run({ callId: 'call-1' });
+  await h.settle();
+  h.captured.brain?.handedOff?.('handed');
+  jobs.set([
+    job('asked', 'done', 'ch-1'),
+    job('other', 'done', 'ch-2'),
+    job('handed', 'running'),
+  ]);
+  await h.settle();
+  jobs.set([
+    job('asked', 'done', 'ch-1'),
+    job('other', 'done', 'ch-2'),
+    job('handed', 'failed'),
+  ]);
+  await h.settle();
+  expect(h.notified).toEqual([
+    { news: ['asked:done', 'handed:started'], speakUp: true },
+    { news: ['handed:failed'], speakUp: true },
+  ]);
+  h.signals.get('SIGTERM')?.();
+  await over;
+});
+
+test('uninvited, news never makes the agent speak up: it waits for its name', async () => {
+  const jobs = jobFeed([job('asked', 'running', 'ch-1')]);
+  const h = harness({ jobs: jobs.feed });
+  const over = h.run({ callId: 'call-1', uninvited: 'the owner is here' });
+  await h.settle();
+  jobs.set([job('asked', 'done', 'ch-1')]);
+  await h.settle();
+  expect(h.notified).toEqual([{ news: ['asked:done'], speakUp: false }]);
+  h.signals.get('SIGTERM')?.();
+  await over;
 });

@@ -13,6 +13,7 @@
  */
 import type { llm, voice } from '@livekit/agents';
 import { askContent, type Brain, silent, type ToolStart } from './brain.ts';
+import { askNews, type News, sayContent, speaksUp } from './news.ts';
 import type { Emit } from './types.ts';
 import {
   type Paced,
@@ -303,6 +304,20 @@ export type Turns<Frame, Flush> = {
     /** Whether the VAD hears someone talking right now. */
     talking: () => boolean
   ) => ReadableStream<Frame>;
+  /**
+   * News about the agent's work (`news.ts`): it waits for the next line said
+   * to the agent, or for `announcement`. With `speakUp`, news worth it lets
+   * the agent speak up unasked; without (it came uninvited), it only waits.
+   */
+  readonly news: (items: readonly News[], speakUp: boolean) => void;
+  /** Whether news is waiting that the agent would speak up for. */
+  readonly newsWaiting: () => boolean;
+  /**
+   * The agent speaking up with the news waiting, as text for the voice to say,
+   * or undefined if there is none it would speak up for. Takes all the news
+   * waiting, so the next line said to it doesn't carry it again.
+   */
+  readonly announcement: () => ReadableStream<string> | undefined;
 };
 
 /**
@@ -339,6 +354,14 @@ export const agentTurns = <Frame extends Paced, Flush>({
   const cards = new Map<string, Promise<string>>();
   let workingSince: number | null = null;
   let talking = () => false;
+  let pending: News[] = [];
+  let loud = false;
+  const takeNews = (): readonly News[] => {
+    const taken = pending;
+    pending = [];
+    loud = false;
+    return taken;
+  };
   // Off from the VAD's "speaking", on again 700 ms after: it only reads the state, interruption stays stock.
   const working = unlessTalking(
     () => workingSince,
@@ -395,16 +418,22 @@ export const agentTurns = <Frame extends Paced, Flush>({
       emit('turn.ask', { turn: number, who, text, cutOff });
       const context = addressed.context();
       const replies = (async function* () {
+        const card = await cardFor(who);
+        // Taken once the card is in, so news that came meanwhile goes too.
+        const news = takeNews();
+        if (news.length > 0)
+          emit('news.with_ask', { turn: number, items: news.length });
         yield* brain.ask(
           number,
           askContent({
             who,
             name,
             text,
-            card: await cardFor(who),
+            card,
             context,
             cutOff,
             heardBefore: heardBefore ?? undefined,
+            news: news.length === 0 ? undefined : askNews(news),
           })
         );
       })();
@@ -414,6 +443,32 @@ export const agentTurns = <Frame extends Paced, Flush>({
         brain,
         emit,
         flush,
+        working: (since) => {
+          workingSince = since;
+        },
+        now: time.now,
+        spoke: addressed.said,
+      });
+    },
+    news: (items, speakUp) => {
+      pending = [...pending, ...items];
+      if (speakUp && items.some(speaksUp)) loud = true;
+      emit('news.pending', { items: pending.length, speakUp: loud });
+    },
+    newsWaiting: () => loud,
+    announcement: () => {
+      if (!loud) return undefined;
+      const news = takeNews();
+      const number = ++turn;
+      emit('news.say', { turn: number, items: news.length });
+      return replyStream<string>({
+        replies: brain.ask(number, sayContent(news, silent)),
+        turn: number,
+        brain,
+        emit,
+        // Said with the voice's own `say`, which takes text only: an empty
+        // chunk ends the segment, as the sentinel does in a reply.
+        flush: '',
         working: (since) => {
           workingSince = since;
         },

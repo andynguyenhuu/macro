@@ -36,6 +36,7 @@ import { eventLog, trackRecorder } from '../events.ts';
 import type { CallPeople, JoinPorts, Outbound } from '../join.ts';
 import type { IdList } from '../ledger.ts';
 import type { CallApi } from '../macro.ts';
+import type { JobFeed } from '../news.ts';
 import { callScreen } from '../session.ts';
 import type { MakeShare, Placed, PlaceInput, PlaceOutcome } from '../types.ts';
 import { currentVoiceFile, voiceFetchMs } from '../voice-file.ts';
@@ -60,6 +61,8 @@ export type VoiceNeeds = {
   /** The share part's tools for one call. Without it, the brain has no screen. */
   readonly makeShare?: MakeShare;
   readonly work: Work;
+  /** The agent's jobs, for news of the work a call started. */
+  readonly jobs?: JobFeed;
   readonly people: CallPeople;
   /** What a call's Pi session is opened on. */
   readonly sessions: CallSessions;
@@ -227,6 +230,7 @@ export const voicePorts = (base: Base, needs: VoiceNeeds): Voice => {
       log,
       recorder,
       brain,
+      jobs: needs.jobs,
       livekit,
     },
     // Its spans go out before it does.

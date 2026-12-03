@@ -4,10 +4,12 @@ import { textInstructions } from '../../capabilities/browser/fast/text.ts';
 import { weighPrompt } from '../../capabilities/calls/asks.ts';
 import {
   firstMessage,
+  silent,
   systemAppend,
   uninvitedNote,
 } from '../../capabilities/calls/brain.ts';
 import { judgePrompt } from '../../capabilities/calls/judge.ts';
+import { askNews, sayContent } from '../../capabilities/calls/news.ts';
 import {
   passedOnNote,
   replyPrompt,
@@ -338,6 +340,24 @@ test('call brain', () => {
       note: uninvitedNote('the call is about the launch'),
     })
   ).toMatchSnapshot('first message, placed');
+  const news = [
+    {
+      id: 'j1',
+      label: 'Dog drawing',
+      kind: 'done' as const,
+      text: 'Here it is.',
+    },
+    { id: 'j2', label: 'Frog drawing', kind: 'started' as const, text: '' },
+    {
+      id: 'j3',
+      label: 'Slack signup',
+      kind: 'blocked' as const,
+      text: 'A person must pass a check.',
+    },
+    { id: 'j4', label: 'Cat drawing', kind: 'failed' as const, text: '' },
+  ];
+  expect(sayContent(news, silent)).toMatchSnapshot('news, speaking up');
+  expect(askNews(news)).toMatchSnapshot('news, with a line');
 });
 
 test('side models', () => {

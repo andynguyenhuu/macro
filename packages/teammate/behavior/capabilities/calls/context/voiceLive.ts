@@ -28,6 +28,7 @@ import {
 } from '@livekit/rtc-node';
 import type { Brain } from '../brain.ts';
 import type { CallKit, CallSession, SessionNeeds } from '../join.ts';
+import { newsDesk } from '../news.ts';
 import type { ReplaySession } from '../replay.ts';
 import { replaySpeakers } from '../replay.ts';
 import {
@@ -400,6 +401,24 @@ export const live = ({
       if (typeof ear === 'object') void ear.close().catch(() => undefined);
     };
 
+    /** News waits for a quiet call: the agent idle, nobody talking. */
+    const desk = newsDesk({
+      quiet: () =>
+        turns.newsWaiting() &&
+        (made.agentState === 'listening' || made.agentState === 'idle') &&
+        made.userState !== 'speaking',
+      speak: () => {
+        const text = turns.announcement();
+        if (text !== undefined) made.say(text, { allowInterruptions: true });
+      },
+      after: (ms, run) => {
+        const timer = setTimeout(run, ms);
+        return () => clearTimeout(timer);
+      },
+    });
+    made.on(voice.AgentSessionEventTypes.AgentStateChanged, desk.poke);
+    made.on(voice.AgentSessionEventTypes.UserStateChanged, desk.poke);
+
     const agent = new VoiceAgent(turns);
     return {
       start: (room) => {
@@ -435,7 +454,12 @@ export const live = ({
       },
       busy: () =>
         made.agentState === 'speaking' || made.agentState === 'thinking',
+      notify: (news, speakUp) => {
+        turns.news(news, speakUp);
+        desk.poke();
+      },
       close: async () => {
+        desk.stop();
         for (const who of [...ears.keys()]) closeEar(who);
         await made.close();
       },

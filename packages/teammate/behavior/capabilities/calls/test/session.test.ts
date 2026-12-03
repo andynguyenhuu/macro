@@ -3,6 +3,7 @@ import { FlushSentinel, initializeLogger, llm, voice } from '@livekit/agents';
 import { mention } from '../../later/task-text.ts';
 import { silent, type ToolStart } from '../brain.ts';
 import { BrainLlm, VoiceAgent } from '../context/voiceLive.ts';
+import { askNews, sayContent } from '../news.ts';
 import { stubBrain } from '../replay.ts';
 import {
   addressing,
@@ -602,4 +603,50 @@ test('its name is heard whatever the case and punctuation, as a word, and any na
   expect(namePattern('Dr. Who').test('dr. who, hello')).toBe(true);
   expect(namePattern('Dr. Who').test('drx who')).toBe(false);
   expect(namePattern(' Ada ').test('thanks Ada')).toBe(true);
+});
+
+const drawn = {
+  id: 'dog',
+  label: 'the dog drawing',
+  kind: 'done' as const,
+  text: 'Here it is.',
+};
+const begun = {
+  id: 'frog',
+  label: 'the frog drawing',
+  kind: 'started' as const,
+  text: '',
+};
+
+test('news goes with the next line said to the agent, once', async () => {
+  const asks: string[] = [];
+  const turns = turnsWith(asks);
+  turns.news([begun], true);
+  await read(turns.reply(userSays('how is it going?')));
+  await read(turns.reply(userSays('and now?')));
+  expect(asks).toEqual([
+    `${askNews([begun])}\n\nAnn (${mention('macro|a')}) says to you: how is it going?`,
+    `Ann (${mention('macro|a')}) says to you: and now?`,
+  ]);
+});
+
+test('a finish makes the agent speak up with it; a start alone, or news while uninvited, waits for a line', async () => {
+  const asks: string[] = [];
+  const turns = turnsWith(asks);
+  turns.news([begun], true);
+  expect(turns.newsWaiting()).toBe(false);
+  expect(turns.announcement()).toBeUndefined();
+  turns.news([drawn], false);
+  expect(turns.newsWaiting()).toBe(false);
+  turns.news([drawn], true);
+  expect(turns.newsWaiting()).toBe(true);
+  const said = turns.announcement();
+  expect(said).toBeDefined();
+  if (said !== undefined) await read(said);
+  // Everything waiting went with it, so nothing is said twice.
+  expect(asks).toEqual([sayContent([begun, drawn, drawn], silent)]);
+  expect(turns.newsWaiting()).toBe(false);
+  expect(turns.announcement()).toBeUndefined();
+  await read(turns.reply(userSays('cool')));
+  expect(asks.at(-1)).toBe(`Ann (${mention('macro|a')}) says to you: cool`);
 });

@@ -26,6 +26,8 @@ import {
   refusal,
   refusalExits,
 } from './macro.ts';
+import type { JobFeed, News } from './news.ts';
+import { watchJobs } from './news.ts';
 import { type RetryOptions, retry, roomConnect, tokenRetry } from './retry.ts';
 import {
   agentVoice,
@@ -125,6 +127,12 @@ export type CallSession = Speech & {
   readonly hear: (who: string, name: string, frame: Int16Array) => void;
   /** Someone left: their listener goes. */
   readonly gone: (who: string) => void;
+  /**
+   * News about the agent's work (`news.ts`). It never cuts the agent off: it
+   * goes with the next line said to it, or, with `speakUp`, the agent says it
+   * once the call is quiet.
+   */
+  readonly notify: (news: readonly News[], speakUp: boolean) => void;
   readonly close: () => Promise<void>;
 };
 
@@ -219,6 +227,8 @@ export type JoinPorts = {
     readonly who: string;
   }) => TrackRecorder;
   readonly brain: (needs: BrainNeeds) => Brain;
+  /** The agent's jobs, for news of the work it started for the people on this call. Without it, no news. */
+  readonly jobs?: JobFeed;
   /** LiveKit, loaded when a call needs it: nothing else in the agent's process pays for its native libraries. */
   readonly livekit: () => Promise<CallKit>;
 };
@@ -427,6 +437,7 @@ export const joinCall = async (
 
   const leaving = async (why: string): Promise<void> => {
     emit('call.leave', { why });
+    news?.stop();
     clearInterval(aloneCheck);
     stopLoopWatch();
     if (placed !== undefined) {
@@ -487,9 +498,15 @@ export const joinCall = async (
     await finish('hang_up tool');
   };
 
+  // Work started for the people here: handed off on this call, or asked in
+  // this call's conversation. Its news comes back to the call.
+  const channel = kind === 'channel' ? id : undefined;
+  const handed = new Set<string>();
+  let news: { readonly stop: () => void } | undefined;
   const brain = ports.brain({
     callId,
-    channel: kind === 'channel' ? id : undefined,
+    channel,
+    handedOff: (job) => handed.add(job),
     placed:
       placed === undefined
         ? undefined
@@ -587,6 +604,7 @@ export const joinCall = async (
   /** A join that got a seat and then couldn't use it: give the seat back, so Macro doesn't hold the agent "in" this call. */
   const abandon = async (stage: string, error: unknown): Promise<Outcome> => {
     finished = true;
+    news?.stop();
     clearInterval(aloneCheck);
     stopLoopWatch();
     await session?.close().catch(ignore);
@@ -647,6 +665,16 @@ export const joinCall = async (
   }
   started = true;
   if (finished) return over.promise;
+  if (ports.jobs !== undefined)
+    news = watchJobs({
+      feed: ports.jobs,
+      ours: (digest) =>
+        handed.has(digest.id) ||
+        (channel !== undefined && digest.asker?.channelId === channel),
+      // Uninvited, it speaks only when someone says its name: news waits for that.
+      onNews: (items) => voice.notify(items, !uninvited),
+      emit,
+    });
   if (placed !== undefined) open();
   else
     void voice

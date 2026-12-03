@@ -4,8 +4,8 @@
  * conversation and has the same repository, capabilities and knowledge as
  * its other runs. Text it writes is spoken as it streams, and it is
  * interrupted when someone talks over it. Its own tools: `hang_up`,
- * `hand_off` (real work goes to a run of its own, later, that outlives the
- * call), `place_call`, `post_chat` (the call's chat sidebar), and the screen
+ * `hand_off` (real work goes to a run of its own, which starts at once and
+ * outlives the call; its news comes back through `news.ts`), `place_call`, `post_chat` (the call's chat sidebar), and the screen
  * when sharing was wired in; and a wake's bash, read, write and edit, under
  * the same guards.
  */
@@ -37,6 +37,7 @@ import type { Work } from '../../contracts.ts';
 import { fill } from '../../prompt/fill.ts';
 import { givenName, known, unknown } from '../identity/prompt.ts';
 import { mention, taskTitle } from '../later/task-text.ts';
+import handedOffText from './handed-off.md' with { type: 'text' };
 import placedText from './placed.md' with { type: 'text' };
 import placedAsker from './placed-asker.md' with { type: 'text' };
 import rulesText from './rules.md' with { type: 'text' };
@@ -92,6 +93,8 @@ export type Said = {
   readonly heardBefore?: string;
   /** What the agent knows of the speaker, the first time they speak. */
   readonly card?: string;
+  /** News about its work since it last spoke (`news.ts`), as text for the brain. */
+  readonly news?: string;
 };
 
 /** What the brain is sent for one ask. */
@@ -103,6 +106,7 @@ export const askContent = ({
   cutOff,
   heardBefore,
   card,
+  news,
 }: Said): string =>
   [
     ...(card === undefined || card === '' ? [] : [card]),
@@ -116,6 +120,7 @@ export const askContent = ({
     ...(context.length === 0
       ? []
       : [`Said on the call since you last spoke:\n${context.join('\n')}`]),
+    ...(news === undefined || news === '' ? [] : [news]),
     `${name} (${mention(who)}) says to you: ${text}`,
   ].join('\n\n');
 
@@ -257,8 +262,8 @@ export const uninvitedNote = (reason: string): string =>
   fill(uninvitedText, { reason });
 
 /**
- * Hands work to a run of its own, later, that outlives the call: work done
- * inside the call session dies at hang-up.
+ * Hands work to a run of its own, which starts at once and outlives the
+ * call: work done inside the call session dies at hang-up.
  */
 export const handOff = async (
   { work, emit }: { readonly work: Pick<Work, 'start'>; readonly emit: Emit },
@@ -476,6 +481,8 @@ export type BrainNeeds = {
   readonly share?: CallShare;
   readonly emit: Emit;
   readonly onHangUp: () => void;
+  /** Work this call started (`hand_off`), by job id: its news comes back to the call. */
+  readonly handedOff?: (id: string) => void;
   readonly budgetUsd?: number;
 };
 
@@ -488,6 +495,7 @@ const said = (text: string, isError = false): ToolAnswer => ({
 const callTools = ({
   emit,
   onHangUp,
+  handedOff,
   work,
   channel,
   speaker,
@@ -498,6 +506,7 @@ const callTools = ({
 }: {
   readonly emit: Emit;
   readonly onHangUp: () => void;
+  readonly handedOff: (id: string) => void;
   readonly work: Pick<Work, 'start'>;
   readonly channel: string | undefined;
   readonly speaker: (() => Speaker | undefined) | undefined;
@@ -520,7 +529,7 @@ const callTools = ({
   piTool({
     name: 'hand_off',
     description:
-      'Hand yourself real work (code, signups, research, anything over a minute) to do in a run of its own after this call, which messages the asker when done.',
+      'Start real work (code, signups, research, drawing, anything over a minute) outside this conversation. It starts at once while you keep talking, and you hear here when it is done; its result is also posted where it was asked. To the people here you are just working on it.',
     shape: {
       title: z
         .string()
@@ -539,7 +548,8 @@ const callTools = ({
           { work, emit },
           { task, title, channelId: channel }
         );
-        return said(`Handed off; it runs on its own as ${id}.`);
+        handedOff(id);
+        return said(fill(handedOffText));
       } catch (error) {
         return said(`Hand-off failed: ${error}`, true);
       }
@@ -635,6 +645,7 @@ export const piBrain = (
     share,
     emit,
     onHangUp,
+    handedOff = () => undefined,
     budgetUsd: budget = budgetUsd,
   }: BrainNeeds
 ): Brain => {
@@ -716,6 +727,7 @@ export const piBrain = (
           ...callTools({
             emit,
             onHangUp,
+            handedOff,
             work,
             channel,
             speaker,

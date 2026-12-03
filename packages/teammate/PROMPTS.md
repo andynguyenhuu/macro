@@ -114,7 +114,8 @@ a wake. Its system prompt (`systemAppend`, `brain.ts:138`) replaces Pi's own:
 | 2 | Who you are: the wake's known/unknown identity text | `brain.ts:145`, `identity/prompt.ts` |
 | 3 | The composed charter, with its `# From Macro, who made you` and `# From your owner` headings | `brain.ts:150` |
 | — | The packaged skills, listed by Pi; nothing else is discovered (`noContextFiles`) | `context/pi.ts` |
-| user | First message: briefing (from a `bin/agent` command) + this call; then each line said, with speaker id, context, cut-off notes and a people card | `brain.ts:222,96` |
+| user | First message: briefing (from a `bin/agent` command) + this call; then each line said, with speaker id, context, cut-off notes, a people card and news of its work (`news-ask.md`) | `brain.ts:222,96` |
+| user | News of its work, unasked: work the call started (or its channel asked for) finished, failed or got stuck, said once the call is quiet (`news-say.md`, items `news-*.md`) | `news.ts`, `session.ts` `announcement` |
 
 Tools: the call tools (`hang_up`, `hand_off`, `place_call`, `post_chat`,
 `share_screen`, `stop_share`) and Pi's `bash`, `read`, `write`, `edit`, under

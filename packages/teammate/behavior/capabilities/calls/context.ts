@@ -12,6 +12,8 @@ import type { Base } from '../../context/index.ts';
 import type { Side } from '../../context/side.ts';
 import type { People, Work } from '../../contracts.ts';
 import type { Chat } from '../chat/macro.ts';
+import type { JobStore } from '../jobs/store.ts';
+import { directoryChanges } from '../later/context.ts';
 import { readAsks } from './asks.ts';
 import type { CallSessions } from './brain.ts';
 import { callsPaths } from './config.ts';
@@ -22,6 +24,7 @@ import { shareContext } from './context/share.ts';
 import { voicePorts } from './context/voice.ts';
 import { idList } from './ledger.ts';
 import { sdkCalls } from './macro.ts';
+import { withPolls } from './news.ts';
 import { askerLine, openingLine, pendingPlaced } from './place.ts';
 import { liveJoins, pollMs, pulse, type Watcher, watchState } from './watch.ts';
 
@@ -29,15 +32,20 @@ import { liveJoins, pollMs, pulse, type Watcher, watchState } from './watch.ts';
 export type CallsNeeds = {
   readonly chat: Pick<Chat, 'send' | 'dm' | 'reply'>;
   readonly work: Work;
+  /** The jobs work becomes, read by a call for news of the work it started. */
+  readonly jobs: Pick<JobStore, 'list'>;
   readonly people: People;
   readonly side: Side;
   /** What a call's brain, a Pi session, is opened on. */
   readonly sessions: CallSessions;
 };
 
+/** How often a call looks at its jobs again when the file watch says nothing. */
+const jobPollMs = 10_000;
+
 export const callsContext = (
   base: Base,
-  { chat, work, people, side, sessions }: CallsNeeds
+  { chat, work, jobs, people, side, sessions }: CallsNeeds
 ) => {
   const { disk, clock, shell, config, join } = base;
   const paths = callsPaths(base);
@@ -121,6 +129,15 @@ export const callsContext = (
     place: ledgers.place,
     makeShare: share.make,
     work,
+    jobs: {
+      list: async () => (await jobs.list()).digests,
+      changes: () =>
+        withPolls(
+          directoryChanges(base.state.jobFiles),
+          clock.sleep,
+          jobPollMs
+        ),
+    },
     people,
     sessions,
   });

@@ -249,6 +249,7 @@ export const assistant = (
   const calls = callsContext(base, {
     chat: chat.decorations.chat,
     work: later.decorations.work,
+    jobs: later.decorations.jobs,
     people: people.decorations.people,
     side,
     sessions: callSessions,

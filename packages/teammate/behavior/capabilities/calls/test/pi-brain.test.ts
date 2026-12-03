@@ -16,6 +16,7 @@ import { sessionFiles } from '../../../context/sessions.ts';
 import { startToolHost } from '../../../context/tool-host/index.ts';
 import { transcripts } from '../../../context/transcripts.ts';
 import { wakeHeader } from '../../../context/wake-header.ts';
+import type { WorkRequest } from '../../../contracts.ts';
 import { piBrain, type ToolStart } from '../brain.ts';
 
 const callWake = '0190e3b0-0000-7000-8000-00000000ca11';
@@ -43,6 +44,8 @@ const rig = async ({
   readonly costPerAnswer?: number;
   readonly budgetUsd?: number;
 } = {}) => {
+  const started: WorkRequest[] = [];
+  const handed: string[] = [];
   const runtime = await emptyRuntime();
   const faux = fauxProvider({
     provider: 'anthropic',
@@ -119,8 +122,9 @@ const rig = async ({
       environment: async () => ({ PATH: process.env.PATH ?? '' }),
       guards,
       work: {
-        start: async () => {
-          throw new Error('nothing is handed off here');
+        start: async (request) => {
+          started.push(request);
+          return { id: `job-${started.length}`, ack: 'none' };
         },
       },
       place: async () => ({ ok: true, rule: 'allowed' }),
@@ -135,6 +139,7 @@ const rig = async ({
         events.push({ type, ...(data === undefined ? {} : { data }) });
       },
       onHangUp: () => hungUp.push(callId),
+      handedOff: (id) => handed.push(id),
       ...(budgetUsd === undefined ? {} : { budgetUsd }),
     }
   );
@@ -147,6 +152,8 @@ const rig = async ({
     sessions,
     copies,
     sentHeaders,
+    started,
+    handed,
   };
 };
 
@@ -350,4 +357,38 @@ test("a call's session is kept as a wake's is: closing copies it, scrubbed, to w
   const copied = events.find(({ type }) => type === 'brain.transcript')?.data;
   expect(copied?.redactions).toBeGreaterThan(0);
   expect(copied?.entries).toBeGreaterThan(0);
+});
+
+test('hand_off starts the work under the name people use, tells the call which job is its own, and tells the brain only to say it is working on it', async () => {
+  const { brain, faux, started, handed } = await rig();
+  const results: string[] = [];
+  faux.setResponses([
+    fauxAssistantMessage('ready'),
+    fauxAssistantMessage(
+      fauxToolCall('hand_off', {
+        task: 'Sam asked for a drawing of a dog, made in Excalidraw.',
+        title: 'Draw a dog for Sam',
+      }),
+      { stopReason: 'toolUse' }
+    ),
+    (context) => {
+      for (const message of context.messages)
+        if (message.role === 'toolResult')
+          for (const part of message.content)
+            if (part.type === 'text') results.push(part.text);
+      return fauxAssistantMessage('On it.');
+    },
+  ]);
+
+  await brain.start();
+  const said = await collect(brain.ask(1, 'Sam [u1] says to you: draw a dog'));
+  await brain.close();
+
+  expect(said.slice(1).join('')).toBe('On it.');
+  expect(started.map(({ label }) => label)).toEqual(['Draw a dog for Sam']);
+  expect(handed).toEqual(['job-1']);
+  // No job id and no schedule for the brain to repeat.
+  expect(results).toEqual([
+    "Started. You'll hear here when it's done. Tell them you're working on it.",
+  ]);
 });

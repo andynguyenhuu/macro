@@ -55,6 +55,7 @@ is built, `capabilities/<name>.ts` holds the capabilities, and
 | `session.ts`                  | What the agent does at LiveKit's hooks: addressing, the brain's text as the reply stream, cancel on interruption, the line said before leaving.                       |
 | `brain.ts`                    | One Pi session per call, on the `call` role, and its tools: `hang_up`, `hand_off`, `place_call`, `post_chat`, the share tools, and a wake's bash/read/write/edit.     |
 | `working.ts`                  | The working sound while tools run.                                                                                                                                    |
+| `news.ts`                     | News of the work a call started (handed off on it, or asked in its channel): read from the job digests, held until the call is quiet or the next line, never cutting the agent off. |
 | `voices.ts`                   | The session's options and the voice, in one place.                                                                                                                    |
 | `join.ts`                     | One call (`joinCall`): a seat, the room, the session, the greeting, leaving. Writes `state/log/calls/<id>/`.                                                          |
 | `room.ts`                     | What the recorder sees: a WAV stream per human and the agent's own track, every track and speaker event logged. Off the session's audio path.                         |
