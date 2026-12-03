@@ -12,6 +12,7 @@ use tower::ServiceExt;
 
 use super::*;
 use crate::domain::fakes::{FakeReleaseCatalog, FakeReleaseChannels, FixedClock};
+use crate::domain::image::GuestImage;
 use crate::domain::runtime_release::release_key;
 
 const INTERNAL_KEY: &str = "internal-key";
@@ -357,4 +358,290 @@ async fn a_runtime_update_is_requested_and_its_outcome_read_without_echoing_its_
     )
     .await;
     assert_eq!(pending, serde_json::json!({ "outcome": null }));
+}
+
+const IMAGE: &str = "macro-box/2026-12-03a";
+const IMAGE_URL: &str = "https://fixture.s3.amazonaws.com/firecracker-images/macro-box/2026-12-03a/rootfs.ext4.zst?X-Amz-Signature=secret-signature";
+
+fn created_at() -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339("2026-12-03T10:00:00Z")
+        .unwrap()
+        .to_utc()
+}
+
+/// Image upgrades: a start is validated as the domain does and recorded
+/// unless one is already recorded. Upgrade 9 reads back paused, with a
+/// computer rolled back.
+#[derive(Default)]
+struct Upgrades {
+    started: Mutex<Vec<NewImageUpgrade>>,
+}
+
+impl ImageUpgradeAdmin for Upgrades {
+    async fn start_image_upgrade(
+        &self,
+        request: &NewImageUpgrade,
+    ) -> Result<Result<ImageUpgrade, StartUpgradeError>, ComputerError> {
+        let files = match request.validate() {
+            Ok(files) => files,
+            Err(refused) => return Ok(Err(refused)),
+        };
+        let mut started = self.started.lock().unwrap();
+        if !started.is_empty() {
+            return Ok(Err(StartUpgradeError::AnotherUnderWay));
+        }
+        started.push(request.clone());
+        Ok(Ok(ImageUpgrade {
+            id: UpgradeId::new(Uuid::from_u128(9)),
+            image: request.image.clone(),
+            files,
+            sources: Some(request.sources.clone()),
+            batch_size: request.batch_size,
+            idle_deadline_at: created_at() + request.idle_wait,
+            reconnect_timeout: request.reconnect_timeout,
+            state: UpgradeState::Staging,
+            error: None,
+            created_by: request.created_by.clone(),
+            created_at: created_at(),
+        }))
+    }
+
+    async fn image_upgrade(
+        &self,
+        id: UpgradeId,
+    ) -> Result<Option<(ImageUpgrade, Vec<ComputerUpgrade>)>, ComputerError> {
+        if id != UpgradeId::new(Uuid::from_u128(9)) {
+            return Ok(None);
+        }
+        let started = self.started.lock().unwrap()[0].clone();
+        let upgrade = ImageUpgrade {
+            id,
+            image: started.image.clone(),
+            files: started.validate().unwrap(),
+            sources: None,
+            batch_size: started.batch_size,
+            idle_deadline_at: created_at() + started.idle_wait,
+            reconnect_timeout: started.reconnect_timeout,
+            state: UpgradeState::Paused,
+            error: Some("paused: a computer rolled back".to_owned()),
+            created_by: started.created_by,
+            created_at: created_at(),
+        };
+        let computer = |n: u128, position: u16, state: ComputerUpgradeState| ComputerUpgrade {
+            upgrade_id: id,
+            computer_id: ComputerId::new_from_uuid(Uuid::from_u128(n)),
+            position,
+            state,
+            old_image: Some(GuestImage::try_new("macro-box/2026-11-24a").unwrap()),
+            new_image: GuestImage::try_new(IMAGE).unwrap(),
+            phase_started_at: None,
+            reconnected_at: None,
+            error: None,
+        };
+        Ok(Some((
+            upgrade,
+            vec![
+                computer(2, 1, ComputerUpgradeState::RolledBack),
+                computer(1, 0, ComputerUpgradeState::Upgraded),
+            ],
+        )))
+    }
+}
+
+fn image_upgrades(upgrades: &Arc<Upgrades>) -> Router {
+    image_upgrades_router(ImageUpgradesRouterState {
+        upgrades: Arc::clone(upgrades),
+        authorization_state: MacroAuthorizationState::new(Arc::new(FakeAuthorization)),
+    })
+}
+
+fn image_sources(names: &[&str]) -> serde_json::Value {
+    names
+        .iter()
+        .map(|name| {
+            serde_json::json!({
+                "file": { "name": name, "sha256": "e".repeat(64), "bytes": 1 },
+                "url": IMAGE_URL,
+            })
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn only_an_internal_caller_starts_or_reads_an_image_upgrade() {
+    let upgrades = Arc::new(Upgrades::default());
+    let router = image_upgrades(&upgrades);
+    let body = serde_json::json!({
+        "image": IMAGE,
+        "sources": image_sources(&["vmlinux", "rootfs.ext4", "boot_args"]),
+        "batchSize": 1,
+        "idleWaitMinutes": 30,
+        "reconnectTimeoutMinutes": 10,
+        "createdBy": "https://example.invalid/run/1",
+    });
+    for (name, value) in [
+        (header::AUTHORIZATION.as_str(), "Bearer person"),
+        (macro_authorization::INTERNAL_API_KEY_HEADER, "wrong-key"),
+    ] {
+        for request in [
+            Request::post("/internal/image-upgrades")
+                .header(name, value)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+            Request::get(format!("/internal/image-upgrades/{}", Uuid::from_u128(9)))
+                .header(name, value)
+                .body(Body::empty())
+                .unwrap(),
+        ] {
+            let response = router.clone().oneshot(request).await.unwrap();
+            assert!(response.status().is_client_error(), "{name}");
+        }
+    }
+    assert!(upgrades.started.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_image_upgrade_starts_and_reads_back_without_echoing_its_urls() {
+    let upgrades = Arc::new(Upgrades::default());
+    let router = image_upgrades(&upgrades);
+    let start = |sources: serde_json::Value| {
+        internal(
+            "POST",
+            "/internal/image-upgrades",
+            Some(serde_json::json!({
+                "image": IMAGE,
+                "sources": sources,
+                "computers": [Uuid::from_u128(1), Uuid::from_u128(2)],
+                "batchSize": 2,
+                "idleWaitMinutes": 45,
+                "reconnectTimeoutMinutes": 12,
+                "createdBy": "https://example.invalid/run/1",
+            })),
+        )
+    };
+
+    // A source that is not https: refused before anything is recorded.
+    let mut plain = image_sources(&["vmlinux", "rootfs.ext4", "boot_args"]);
+    plain[0]["url"] = serde_json::json!("http://fixture.invalid/vmlinux.zst");
+    let (status, _) = send(&router, start(plain)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(upgrades.started.lock().unwrap().is_empty());
+
+    // Not the three files: refused before anything is recorded.
+    let (status, refused) = send(&router, start(image_sources(&["vmlinux", "boot_args"]))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!refused.to_string().contains("secret-signature"));
+    assert!(upgrades.started.lock().unwrap().is_empty());
+
+    let (status, started) = send(
+        &router,
+        start(image_sources(&["vmlinux", "rootfs.ext4", "boot_args"])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(started, serde_json::json!({ "id": Uuid::from_u128(9) }));
+    {
+        let recorded = upgrades.started.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].image.as_str(), IMAGE);
+        assert_eq!(
+            recorded[0].computers,
+            vec![
+                ComputerId::new_from_uuid(Uuid::from_u128(1)),
+                ComputerId::new_from_uuid(Uuid::from_u128(2)),
+            ]
+        );
+        assert_eq!(recorded[0].batch_size, 2);
+        assert_eq!(recorded[0].idle_wait, chrono::Duration::minutes(45));
+        assert_eq!(recorded[0].reconnect_timeout, chrono::Duration::minutes(12));
+        assert_eq!(recorded[0].sources[1].url.expose(), IMAGE_URL);
+    }
+
+    // Another while that one is unfinished conflicts.
+    let (status, conflict) = send(
+        &router,
+        start(image_sources(&["vmlinux", "rootfs.ext4", "boot_args"])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(!conflict.to_string().contains("secret-signature"));
+
+    let (status, shown) = send(
+        &router,
+        internal(
+            "GET",
+            &format!("/internal/image-upgrades/{}", Uuid::from_u128(9)),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!shown.to_string().contains("secret-signature"));
+    assert_eq!(
+        shown,
+        serde_json::json!({
+            "id": Uuid::from_u128(9),
+            "image": IMAGE,
+            "state": "paused",
+            "error": "paused: a computer rolled back",
+            "finished": true,
+            "batchSize": 2,
+            "idleDeadlineAt": "2026-12-03T10:45:00Z",
+            "deadlineAt": "2026-12-03T12:45:00Z",
+            "createdAt": "2026-12-03T10:00:00Z",
+            "computers": [
+                {
+                    "computer": Uuid::from_u128(1),
+                    "position": 0,
+                    "state": "upgraded",
+                    "oldImage": "macro-box/2026-11-24a",
+                    "newImage": IMAGE,
+                    "error": null,
+                },
+                {
+                    "computer": Uuid::from_u128(2),
+                    "position": 1,
+                    "state": "rolled_back",
+                    "oldImage": "macro-box/2026-11-24a",
+                    "newImage": IMAGE,
+                    "error": null,
+                },
+            ],
+        })
+    );
+
+    let (status, _) = send(
+        &router,
+        internal(
+            "GET",
+            &format!("/internal/image-upgrades/{}", Uuid::from_u128(8)),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_image_upgrade_of_no_computers_only_stages() {
+    let upgrades = Arc::new(Upgrades::default());
+    let (status, _) = send(
+        &image_upgrades(&upgrades),
+        internal(
+            "POST",
+            "/internal/image-upgrades",
+            Some(serde_json::json!({
+                "image": IMAGE,
+                "sources": image_sources(&["vmlinux", "rootfs.ext4", "boot_args"]),
+                "batchSize": 1,
+                "idleWaitMinutes": 30,
+                "reconnectTimeoutMinutes": 10,
+                "createdBy": "https://example.invalid/run/1",
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(upgrades.started.lock().unwrap()[0].computers.is_empty());
 }

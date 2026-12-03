@@ -5,8 +5,8 @@ use super::host_scope::{MICROVM, TwoHosts, two_host_operator};
 use super::*;
 use crate::domain::image_upgrade::{
     ComputerUpgradeState, GoldenState, HostImageError, HostImages, ImageFile, ImageFileName,
-    ImageSource, ImageVersion, NewImageUpgrade, Sha256, SourceUrl, StagedImage, StartUpgradeError,
-    SystemDiskState, UpgradeState,
+    ImageSource, ImageUpgradeAdmin, ImageVersion, NewImageUpgrade, Sha256, SourceUrl, StagedImage,
+    StartUpgradeError, SystemDiskState, UpgradeState,
 };
 use crate::domain::lifecycle::Phase;
 use crate::domain::moves::ComputerMoves;

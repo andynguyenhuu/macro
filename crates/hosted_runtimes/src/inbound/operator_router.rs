@@ -1,8 +1,8 @@
-//! The operator's routes for teammate runtimes, for internal callers only
-//! (the internal API key): `teammates_admin channels` and `teammates_admin
-//! runtime` call them, so this service holds the database, the release
-//! catalog and the bucket, and the operator needs neither database nor AWS
-//! access.
+//! The operator's routes for teammate runtimes and images, for internal
+//! callers only (the internal API key): `teammates_admin channels`,
+//! `teammates_admin runtime` and `teammates_admin images` call them, so this
+//! service holds the database, the release catalog and the bucket, and the
+//! operator needs neither database nor AWS access.
 //!
 //! Release channels ([`release_channels_router`]):
 //!
@@ -27,8 +27,15 @@
 //! - `POST /internal/runtime-updates`: request one computer's update.
 //! - `GET /internal/runtime-updates/{id}`: its outcome.
 //!
-//! Answers carry ids, versions, settings, times and counts; the bundle's
-//! presigned URL is never logged or echoed.
+//! Image upgrades ([`image_upgrades_router`]), only where this service runs
+//! the computer operator:
+//!
+//! - `POST /internal/image-upgrades`: start an upgrade of an image onto
+//!   named computers, or with none only stage it and its goldens.
+//! - `GET /internal/image-upgrades/{id}`: where it and its computers stand.
+//!
+//! Answers carry ids, versions, settings, states, times and counts; the
+//! bundle's and the image files' presigned URLs are never logged or echoed.
 
 use std::sync::Arc;
 
@@ -50,6 +57,11 @@ use uuid::Uuid;
 
 use crate::domain::channel_admin::{ChannelAdmin, ChannelAdminError};
 use crate::domain::ids::ComputerId;
+use crate::domain::image_upgrade::{
+    ComputerUpgrade, ComputerUpgradeState, ImageSource, ImageUpgrade, ImageUpgradeAdmin,
+    ImageVersion, NewImageUpgrade, SourceUrl, StartUpgradeError, UpgradeId, UpgradeState,
+    is_finished,
+};
 use crate::domain::ports::{ReleaseChannels, RuntimeReleaseCatalog};
 use crate::domain::release_channel::{
     BatchPlan, ChannelName, ChannelSettings, NewReleaseChannel, PauseReason, PromoteRefusal,
@@ -112,6 +124,31 @@ impl<Updates, Auth> FromRef<RuntimeUpdatesRouterState<Updates, Auth>>
     for MacroAuthorizationState<Auth>
 {
     fn from_ref(state: &RuntimeUpdatesRouterState<Updates, Auth>) -> Self {
+        state.authorization_state.clone()
+    }
+}
+
+/// Router state for the image upgrade routes.
+pub struct ImageUpgradesRouterState<Upgrades, Auth> {
+    /// The operator's image upgrade commands.
+    pub upgrades: Arc<Upgrades>,
+    /// State for request authorization.
+    pub authorization_state: MacroAuthorizationState<Auth>,
+}
+
+impl<Upgrades, Auth> Clone for ImageUpgradesRouterState<Upgrades, Auth> {
+    fn clone(&self) -> Self {
+        Self {
+            upgrades: Arc::clone(&self.upgrades),
+            authorization_state: self.authorization_state.clone(),
+        }
+    }
+}
+
+impl<Upgrades, Auth> FromRef<ImageUpgradesRouterState<Upgrades, Auth>>
+    for MacroAuthorizationState<Auth>
+{
+    fn from_ref(state: &ImageUpgradesRouterState<Upgrades, Auth>) -> Self {
         state.authorization_state.clone()
     }
 }
@@ -183,6 +220,26 @@ where
         .route(
             "/internal/runtime-updates/{id}",
             get(update_outcome::<Updates, Auth>),
+        )
+        .with_state(state)
+}
+
+/// The operator's image upgrade routes, for internal callers only.
+pub fn image_upgrades_router<Upgrades, Auth>(
+    state: ImageUpgradesRouterState<Upgrades, Auth>,
+) -> Router
+where
+    Upgrades: ImageUpgradeAdmin + 'static,
+    Auth: MacroAuthorizationService,
+{
+    Router::new()
+        .route(
+            "/internal/image-upgrades",
+            post(start_upgrade::<Upgrades, Auth>),
+        )
+        .route(
+            "/internal/image-upgrades/{id}",
+            get(show_upgrade::<Upgrades, Auth>),
         )
         .with_state(state)
 }
@@ -363,6 +420,114 @@ pub struct OutcomeView {
     pub outcome: Option<RuntimeUpdateOutcome>,
 }
 
+/// An image upgrade to start. No `Debug`: the sources' URLs are presigned.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImageUpgradeRequest {
+    /// The immutable image version.
+    pub image: ImageVersion,
+    /// Its three files, each with its digest and a presigned download URL.
+    pub sources: Vec<ImageSource>,
+    /// The computers, in the order they move; none only stages the image
+    /// and builds its goldens on every admitting host.
+    #[serde(default)]
+    pub computers: Vec<ComputerId>,
+    /// Computers under way at once.
+    pub batch_size: u8,
+    /// How long a computer may stay in use before it is skipped.
+    pub idle_wait_minutes: u32,
+    /// How long macrod has after a boot before a rollback.
+    pub reconnect_timeout_minutes: u32,
+    /// Who asks (a workflow run's URL, or the operator).
+    pub created_by: String,
+}
+
+/// A started image upgrade.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageUpgradeStarted {
+    /// The upgrade's id.
+    pub id: Uuid,
+}
+
+/// One computer of an image upgrade.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputerUpgradeView {
+    /// The computer.
+    pub computer: ComputerId,
+    /// Its place in the order computers move.
+    pub position: u16,
+    /// Where it stands.
+    pub state: ComputerUpgradeState,
+    /// The image it ran before, once known.
+    pub old_image: Option<String>,
+    /// The image it moves to.
+    pub new_image: String,
+    /// Why it failed, was skipped or rolled back.
+    pub error: Option<String>,
+}
+
+impl From<ComputerUpgrade> for ComputerUpgradeView {
+    fn from(computer: ComputerUpgrade) -> Self {
+        Self {
+            computer: computer.computer_id,
+            position: computer.position,
+            state: computer.state,
+            old_image: computer.old_image.map(|image| image.as_str().to_owned()),
+            new_image: computer.new_image.as_str().to_owned(),
+            error: computer.error,
+        }
+    }
+}
+
+/// An image upgrade and its computers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageUpgradeView {
+    /// The upgrade's id.
+    pub id: Uuid,
+    /// The image version it rolls.
+    pub image: String,
+    /// Where it stands: staging covers putting the image and its goldens on
+    /// every host.
+    pub state: UpgradeState,
+    /// Why it failed or paused.
+    pub error: Option<String>,
+    /// Whether the upgrade pass has nothing left to do with it.
+    pub finished: bool,
+    /// Computers under way at once.
+    pub batch_size: u8,
+    /// After this a computer still in use is skipped.
+    pub idle_deadline_at: DateTime<Utc>,
+    /// After this whatever is unfinished stops.
+    pub deadline_at: DateTime<Utc>,
+    /// When it was asked for.
+    pub created_at: DateTime<Utc>,
+    /// Its computers, in the order they move.
+    pub computers: Vec<ComputerUpgradeView>,
+}
+
+impl ImageUpgradeView {
+    fn of(upgrade: ImageUpgrade, mut computers: Vec<ComputerUpgrade>) -> Self {
+        let finished = is_finished(&upgrade, &computers);
+        let deadline_at = upgrade.deadline_at();
+        computers.sort_by_key(|computer| computer.position);
+        Self {
+            id: upgrade.id.into_inner(),
+            image: upgrade.image.as_str().to_owned(),
+            state: upgrade.state,
+            error: upgrade.error,
+            finished,
+            batch_size: upgrade.batch_size,
+            idle_deadline_at: upgrade.idle_deadline_at,
+            deadline_at,
+            created_at: upgrade.created_at,
+            computers: computers.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 /// A refused or failed request.
 pub enum OperatorHttpError {
     /// The request itself is wrong (400).
@@ -441,8 +606,23 @@ impl<Err: std::error::Error + Send + Sync + 'static> From<ChannelAdminError<Err>
 
 impl From<ComputerError> for OperatorHttpError {
     fn from(error: ComputerError) -> Self {
-        tracing::error!(error = ?error, "runtime update request failed");
+        tracing::error!(error = ?error, "computer operator request failed");
         Self::Internal
+    }
+}
+
+impl From<StartUpgradeError> for OperatorHttpError {
+    fn from(refused: StartUpgradeError) -> Self {
+        match refused {
+            StartUpgradeError::Files(_)
+            | StartUpgradeError::Computers
+            | StartUpgradeError::BatchSize
+            | StartUpgradeError::Durations => Self::BadRequest(refused.to_string()),
+            StartUpgradeError::AnotherUnderWay | StartUpgradeError::VersionReused(_) => {
+                Self::Conflict(refused.to_string())
+            }
+            StartUpgradeError::UnknownComputer(_) => Self::NotFound(refused.to_string()),
+        }
     }
 }
 
@@ -695,4 +875,60 @@ where
 {
     let outcome = state.updates.outcome(id).await?;
     Ok(Json(OutcomeView { outcome }))
+}
+
+#[tracing::instrument(name = "image_upgrades.start_request", skip_all, fields(image = %request.image, computers = request.computers.len()))]
+async fn start_upgrade<Upgrades, Auth>(
+    State(state): State<ImageUpgradesRouterState<Upgrades, Auth>>,
+    _internal: Internal<Auth>,
+    Json(request): Json<ImageUpgradeRequest>,
+) -> Result<(StatusCode, Json<ImageUpgradeStarted>), OperatorHttpError>
+where
+    Upgrades: ImageUpgradeAdmin,
+    Auth: MacroAuthorizationService,
+{
+    // Hosts fetch only https; refuse anything else now rather than at staging.
+    if request
+        .sources
+        .iter()
+        .any(|source| SourceUrl::try_new(source.url.expose()).is_none())
+    {
+        return Err(OperatorHttpError::BadRequest(
+            "every image source is an https URL".to_owned(),
+        ));
+    }
+    let request = NewImageUpgrade {
+        image: request.image,
+        sources: request.sources,
+        computers: request.computers,
+        batch_size: request.batch_size,
+        idle_wait: chrono::Duration::minutes(i64::from(request.idle_wait_minutes)),
+        reconnect_timeout: chrono::Duration::minutes(i64::from(request.reconnect_timeout_minutes)),
+        created_by: request.created_by,
+    };
+    let upgrade = state.upgrades.start_image_upgrade(&request).await??;
+    Ok((
+        StatusCode::CREATED,
+        Json(ImageUpgradeStarted {
+            id: upgrade.id.into_inner(),
+        }),
+    ))
+}
+
+#[tracing::instrument(name = "image_upgrades.show_request", skip_all, fields(upgrade_id = %id))]
+async fn show_upgrade<Upgrades, Auth>(
+    State(state): State<ImageUpgradesRouterState<Upgrades, Auth>>,
+    _internal: Internal<Auth>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ImageUpgradeView>, OperatorHttpError>
+where
+    Upgrades: ImageUpgradeAdmin,
+    Auth: MacroAuthorizationService,
+{
+    let Some((upgrade, computers)) = state.upgrades.image_upgrade(UpgradeId::new(id)).await? else {
+        return Err(OperatorHttpError::NotFound(format!(
+            "no image upgrade {id}"
+        )));
+    };
+    Ok(Json(ImageUpgradeView::of(upgrade, computers)))
 }

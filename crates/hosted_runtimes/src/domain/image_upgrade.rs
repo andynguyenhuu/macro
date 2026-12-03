@@ -717,6 +717,32 @@ pub trait ImageUpgrades: Send + Sync + 'static {
     ) -> impl Future<Output = Result<bool, Self::Err>> + Send;
 }
 
+/// An operator's image upgrade commands (`teammates_admin images`, through
+/// agent_harness_service's internal routes).
+pub trait ImageUpgradeAdmin: Send + Sync {
+    /// Validate `request` and record it; the upgrade pass carries it out.
+    fn start_image_upgrade(
+        &self,
+        request: &NewImageUpgrade,
+    ) -> impl Future<
+        Output = Result<
+            Result<ImageUpgrade, StartUpgradeError>,
+            crate::domain::service::ComputerError,
+        >,
+    > + Send;
+
+    /// An upgrade and its computers; `None` when there is no such upgrade.
+    fn image_upgrade(
+        &self,
+        id: UpgradeId,
+    ) -> impl Future<
+        Output = Result<
+            Option<(ImageUpgrade, Vec<ComputerUpgrade>)>,
+            crate::domain::service::ComputerError,
+        >,
+    > + Send;
+}
+
 /// What a host does for image upgrades, beside running computers.
 pub trait HostImages: Send + Sync + 'static {
     /// Adapter failure type.

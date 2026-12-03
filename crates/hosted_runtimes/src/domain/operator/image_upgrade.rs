@@ -16,8 +16,9 @@ use crate::domain::ids::{ComputerId, HostId};
 use crate::domain::image::GuestImage;
 use crate::domain::image_upgrade::{
     ComputerUpgrade, ComputerUpgradeState, GoldenState, HostImageError, HostImages, ImageUpgrade,
-    ImageUpgrades, NewImageUpgrade, StagedImage, StartUpgradeError, SystemDiskState, UPGRADE_LEASE,
-    UpgradeState, is_finished, new_computer_shapes, next_batch, settled_state,
+    ImageUpgradeAdmin, ImageUpgrades, NewImageUpgrade, StagedImage, StartUpgradeError,
+    SystemDiskState, UPGRADE_LEASE, UpgradeId, UpgradeState, is_finished, new_computer_shapes,
+    next_batch, settled_state,
 };
 use crate::domain::lifecycle::Phase;
 use crate::domain::models::Computer;
@@ -82,17 +83,6 @@ where
     Time: Clock,
     SetupNotifier: SetupNotices,
 {
-    /// Record an operator's image upgrade; the upgrade pass carries it out.
-    #[tracing::instrument(name = "computer.image_upgrade.start", skip_all, fields(image = %request.image, computers = request.computers.len()), err)]
-    pub async fn start_image_upgrade(
-        &self,
-        request: &NewImageUpgrade,
-    ) -> Result<Result<ImageUpgrade, StartUpgradeError>, ComputerError> {
-        start_image_upgrade(&self.repo, request, self.clock.now())
-            .await
-            .map_err(internal)
-    }
-
     /// Advance the unfinished image upgrade, if any, one step.
     pub async fn advance_image_upgrade(&self) -> Result<(), ComputerError> {
         let now = self.clock.now();
@@ -782,6 +772,42 @@ pub async fn start_image_upgrade<Repo: ImageUpgrades>(
         Err(error) => return Ok(Err(error)),
     };
     repo.create_upgrade(request, &files, now).await
+}
+
+impl<Repo, Machines, Registry, Time, SetupNotifier> ImageUpgradeAdmin
+    for ComputerOperator<Repo, Machines, Registry, Time, SetupNotifier>
+where
+    Repo: ComputerRepo
+        + ComputerAgents
+        + crate::domain::ports::OvercommitRepo
+        + crate::domain::moves::ComputerMoves
+        + ImageUpgrades,
+    Machines: Fleets,
+    Registry: Harnesses,
+    Time: Clock,
+    SetupNotifier: SetupNotices,
+{
+    #[tracing::instrument(name = "computer.image_upgrade.start", skip_all, fields(image = %request.image, computers = request.computers.len(), upgrade_id = tracing::field::Empty), err)]
+    async fn start_image_upgrade(
+        &self,
+        request: &NewImageUpgrade,
+    ) -> Result<Result<ImageUpgrade, StartUpgradeError>, ComputerError> {
+        let started = start_image_upgrade(&self.repo, request, self.clock.now())
+            .await
+            .map_err(internal)?;
+        if let Ok(upgrade) = &started {
+            tracing::Span::current().record("upgrade_id", tracing::field::display(upgrade.id));
+        }
+        Ok(started)
+    }
+
+    #[tracing::instrument(name = "computer.image_upgrade.read", skip_all, fields(upgrade_id = %id), err)]
+    async fn image_upgrade(
+        &self,
+        id: UpgradeId,
+    ) -> Result<Option<(ImageUpgrade, Vec<ComputerUpgrade>)>, ComputerError> {
+        self.repo.upgrade(id).await.map_err(internal)
+    }
 }
 
 /// Why an upgrade paused: the computers that failed or rolled back.
