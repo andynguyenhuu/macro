@@ -1,7 +1,7 @@
 //! agent_harness_service's internal routes, as this environment's internal
 //! caller: `INTERNAL_API_KEY` at `AgentHarnessServiceUrl`. Areas whose
 //! service holds the database, AWS grants or keys (`proxies`, `channels`,
-//! `runtime`) go through here, so the operator holds only that key.
+//! `runtime`, `images`) go through here, so the operator holds only that key.
 
 use std::time::Duration;
 

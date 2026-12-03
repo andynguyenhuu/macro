@@ -4,8 +4,8 @@
 
 The one operator CLI for agent teammates (`teammates_admin`). It has
 `mail` for agent mailboxes, `proxies` for residential browser proxies,
-`channels` for teammate runtime release channels and `runtime` for one dev
-teammate's runtime update.
+`channels` for teammate runtime release channels, `runtime` for one dev
+teammate's runtime update and `images` for Firecracker guest image upgrades.
 Add Firecracker computer operations under `computers` and provisioning
 and removal operations under `agents`.
 
@@ -22,7 +22,8 @@ and removal operations under `agents`.
 - `src/environment.rs`: the environment a command acts on (`ENVIRONMENT`).
 - Feature `mail` (default) holds the `mail` area, whose direct provider and
   MacroDB adapters link Kafka's C library; without it the binary builds
-  musl-static, as the Agent runtime rollout workflow builds it.
+  musl-static, as the Agent runtime and Firecracker image rollout workflows
+  build it.
 - `src/confirm.rs`: `confirm::typed`, the typed-id confirmation every
   destructive command asks for.
 
@@ -125,8 +126,32 @@ and removal operations under `agents`.
   The Agent runtime rollout workflow runs it. See the
   [rollout runbook](../../docs/runbooks/firecracker-computers-rollout.md).
 
+- `images` calls `/internal/image-upgrades*` the same way; the harness
+  records the upgrade and its image upgrade pass carries it out:
+
+  ```bash
+  doppler run --project agent-harness-service --config dev -- \
+    env ENVIRONMENT=dev cargo run -p teammates_admin -- \
+    images upgrade --version macro-box/2026-12-03a --manifest ./manifest.json \
+    --computers <id>,<id> --batch-size 1 --wait
+  doppler run --project agent-harness-service --config dev -- \
+    env ENVIRONMENT=dev cargo run -p teammates_admin -- images status <upgrade id>
+  ```
+
+  The manifest is `{image, sources: [{file: {name, sha256, bytes}, url}]}`
+  with presigned URLs for the three files (the Firecracker image rollout
+  workflow writes it), read and never printed; `--version` must match its
+  image. Without `--computers` the upgrade only stages the image and builds
+  its goldens on every admitting host. `upgrade` asks for the typed
+  environment name (`dev` or `prod`) unless `--yes`, which the workflow
+  passes because its GitHub environment approves the run. `--wait` prints
+  each change (`HH:MM:SSZ upgrade <version> staging|rolling|done`, one line
+  per computer) and fails unless every computer was upgraded or skipped.
+
 ## Checks
 
 - `cargo check -p teammates_admin`; its use cases are tested in their domain
   crates (`cargo test -p agent_mailbox --all-features` and
-  `cargo test -p team_agents --all-features`, `cargo test -p hosted_runtimes`).
+  `cargo test -p team_agents --all-features`, `cargo test -p hosted_runtimes`);
+  `cargo test -p teammates_admin --no-default-features` covers `images`'
+  progress lines.

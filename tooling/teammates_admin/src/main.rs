@@ -7,6 +7,7 @@ mod channels;
 mod confirm;
 mod environment;
 mod harness;
+mod images;
 #[cfg(feature = "mail")]
 mod mail;
 mod proxies;
@@ -38,6 +39,9 @@ enum Command {
     /// One dev teammate's runtime update.
     #[command(subcommand)]
     Runtime(runtime::RuntimeCommand),
+    /// Firecracker guest image upgrades.
+    #[command(subcommand)]
+    Images(images::ImageCommand),
 }
 
 #[tokio::main]
@@ -48,6 +52,7 @@ async fn main() -> ExitCode {
         Command::Proxies(command) => proxies::run(command).await,
         Command::Channels(command) => channels::run(command).await,
         Command::Runtime(command) => runtime::run(command).await,
+        Command::Images(command) => images::run(command).await,
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
