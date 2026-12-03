@@ -16,6 +16,9 @@ and removal operations under `agents`.
   domain's own outbound adapters (or, where the owning service holds the
   grant, calls its internal routes, as `proxies` does), and prints.
 - `src/environment.rs`: the environment a command acts on (`ENVIRONMENT`).
+- Feature `mail` (default) holds the `mail` area, whose direct provider and
+  MacroDB adapters link Kafka's C library; without it the binary builds
+  musl-static, as the Agent runtime rollout workflow builds it.
 - `src/confirm.rs`: `confirm::typed`, the typed-id confirmation every
   destructive command asks for.
 
