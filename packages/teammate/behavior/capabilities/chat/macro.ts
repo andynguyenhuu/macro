@@ -9,6 +9,7 @@ import { pushed } from '../../context/stream.ts';
 import type { Fetched } from './attachment.ts';
 import { fetchAttachment } from './attachment-fetch.ts';
 import { type Attachment, type Incoming, Traceparent } from './entry.ts';
+import { mentionLinks } from './links.ts';
 import type { Probabilities } from './listen.ts';
 
 /** A message as the agent reads it back from Macro. */
@@ -285,13 +286,15 @@ export const sdkChat = ({
     },
     send: async (channelId, text) => {
       const macro = await connect();
-      const message = await macro.channels.byId(channelId).send(text);
+      const message = await macro.channels
+        .byId(channelId)
+        .send(mentionLinks(text, macro.webAppUrl));
       return { channelId, messageId: message.id };
     },
     dm: async (userId, text) => {
       const macro = await connect();
       const channel = await macro.channels.dm(macro.users.byId(userId));
-      const message = await channel.send(text);
+      const message = await channel.send(mentionLinks(text, macro.webAppUrl));
       return { channelId: channel.id, messageId: message.id };
     },
     dmChannel: async (userId) => {
@@ -303,7 +306,7 @@ export const sdkChat = ({
       const message = await macro.channels
         .byId(channelId)
         .message(root)
-        .reply(text);
+        .reply(mentionLinks(text, macro.webAppUrl));
       return { channelId, messageId: message.id };
     },
     react: async (channelId, messageId, emoji, on) => {
