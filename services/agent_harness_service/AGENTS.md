@@ -670,7 +670,11 @@ network/resource-only Pulumi stacks; they do not host extra agent processes.
   stopped, an inbox-only `routine_run_finished` notification to the owner
   (`src/scheduling/routine_run_notifications.rs`), which names a
   sub-routine's run "<name> · from <parent>" and, for a run refused for a
-  disconnected app, the apps to reconnect (`appsToConnect`). Every instance listens for run
+  disconnected app, the apps to reconnect (`appsToConnect`). A template
+  republished with a new version sends each owner of a routine activated
+  from it an inbox-only `routine_template_updated` notification
+  (`src/scheduling/routine_template_notifications.rs`, one id per routine and
+  version). Every instance listens for run
   stops (`listen_for_stops`) and shares one `RunStops` between the executor
   and the service. `with_run_sessions` hands the
   scheduler the code-mode invocation lookup so a routine an Ask AI step's
