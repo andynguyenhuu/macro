@@ -1,8 +1,9 @@
-//! The operator's teammate runtime routes (`teammates_admin channels` and
-//! `teammates_admin runtime`): release channels over MacroDB and the release
-//! catalog in `TEAMMATE_RUNTIME_BUCKET`, and, where this deployment drives a
-//! fleet, one computer's runtime update. Internal callers only, so the
-//! operator needs neither database nor AWS access.
+//! The operator's teammate runtime and image routes (`teammates_admin
+//! channels`, `runtime` and `images`): release channels over MacroDB and the
+//! release catalog in `TEAMMATE_RUNTIME_BUCKET`, and, where this deployment
+//! drives a fleet, one computer's runtime update and image upgrades.
+//! Internal callers only, so the operator needs neither database nor AWS
+//! access.
 
 use std::sync::Arc;
 
@@ -10,8 +11,8 @@ use axum::Router;
 use hosted_runtimes::domain::channel_admin::ChannelAdmin;
 use hosted_runtimes::domain::service::SystemClock;
 use hosted_runtimes::inbound::operator_router::{
-    ReleaseChannelsRouterState, RuntimeUpdatesRouterState, release_channels_router,
-    runtime_updates_router,
+    ImageUpgradesRouterState, ReleaseChannelsRouterState, RuntimeUpdatesRouterState,
+    image_upgrades_router, release_channels_router, runtime_updates_router,
 };
 use hosted_runtimes::outbound::pg::PgReleaseChannels;
 use hosted_runtimes::outbound::runtime_release_catalog::S3RuntimeReleaseCatalog;
@@ -21,8 +22,8 @@ use sqlx::PgPool;
 use crate::computers::Operator;
 use crate::config::Config;
 
-/// `/internal/release-channels*`, and `/internal/runtime-updates*` when
-/// `operator` is present.
+/// `/internal/release-channels*`, and `/internal/runtime-updates*` and
+/// `/internal/image-upgrades*` when `operator` is present.
 pub(crate) async fn router<Auth: MacroAuthorizationService>(
     config: &Config,
     pool: &PgPool,
@@ -42,10 +43,15 @@ pub(crate) async fn router<Auth: MacroAuthorizationService>(
         authorization_state: authorization_state.clone(),
     });
     match operator {
-        Some(updates) => channels.merge(runtime_updates_router(RuntimeUpdatesRouterState {
-            updates,
-            authorization_state,
-        })),
+        Some(operator) => channels
+            .merge(runtime_updates_router(RuntimeUpdatesRouterState {
+                updates: Arc::clone(&operator),
+                authorization_state: authorization_state.clone(),
+            }))
+            .merge(image_upgrades_router(ImageUpgradesRouterState {
+                upgrades: operator,
+                authorization_state,
+            })),
         None => channels,
     }
 }
