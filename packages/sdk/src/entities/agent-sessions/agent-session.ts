@@ -1,5 +1,4 @@
 import type { FoldedMessage } from '../../../generated/agent-fold';
-import { documentCard, type MentionPart, wrapXml } from '../../mentions';
 import type {
   AgentAction,
   AgentMode,
@@ -18,6 +17,7 @@ import type {
   WorkRegistrationResponse,
 } from '../../../generated/agent-harness/types.gen';
 import type { AgentSessionNotificationKind } from '../../../generated/notification/types.gen';
+import { documentCard, type MentionPart, wrapXml } from '../../mentions';
 import { unwrap } from '../../utils';
 import type { MacroClient } from '../../utils/client';
 import type { Agent } from '../agents/agent';

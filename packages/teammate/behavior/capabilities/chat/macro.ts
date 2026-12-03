@@ -3,7 +3,7 @@
  * everything that talks can be run against a fake. `sdkChat` is the thin adapter over
  * Macro's SDK.
  */
-import type { Macro } from '@macro-inc/sdk';
+import type { Macro, RichMessage } from '@macro-inc/sdk';
 import { passthrough, type Trace } from '../../agent/trace.ts';
 import { pushed } from '../../context/stream.ts';
 import type { Fetched } from './attachment.ts';
@@ -30,6 +30,17 @@ export type EmailLine = {
 
 export type Posted = { readonly channelId: string; readonly messageId: string };
 
+/**
+ * What a message says: Macro markdown, or a `msg` template's content with
+ * the mentions its chips and cards carry (`@macro-inc/sdk`'s `msg` and
+ * `card`).
+ */
+export type Body = string | RichMessage;
+
+/** A body's text, as people read it. */
+export const textOf = (body: Body): string =>
+  typeof body === 'string' ? body : body.content;
+
 export type Chat = {
   /** The agent's own Macro id. */
   readonly me: () => Promise<string>;
@@ -40,16 +51,16 @@ export type Chat = {
   /** Joins a team channel, which the agent must do before posting in it. */
   readonly join: (channelId: string) => Promise<void>;
   readonly leave: (channelId: string) => Promise<void>;
-  readonly send: (channelId: string, text: string) => Promise<Posted>;
+  readonly send: (channelId: string, text: Body) => Promise<Posted>;
   /** Posts in the DM with a user, opening it if needed. */
-  readonly dm: (userId: string, text: string) => Promise<Posted>;
+  readonly dm: (userId: string, text: Body) => Promise<Posted>;
   /** The DM channel with a user, opened if needed. */
   readonly dmChannel: (userId: string) => Promise<string>;
   /** Replies in the thread of the message `root`. */
   readonly reply: (
     channelId: string,
     root: string,
-    text: string
+    text: Body
   ) => Promise<Posted>;
   readonly react: (
     channelId: string,

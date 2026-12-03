@@ -1,8 +1,9 @@
-import type {
-  Chat,
-  EmailLine,
-  Line,
-  Posted,
+import {
+  type Chat,
+  type EmailLine,
+  type Line,
+  type Posted,
+  textOf,
 } from '../behavior/capabilities/chat/macro.ts';
 
 export type FakeChat = Chat & {
@@ -58,16 +59,16 @@ export const fakeChat = ({
     join: async () => undefined,
     leave: async () => undefined,
     send: async (channelId, text) => {
-      said.push({ kind: 'send', channelId, text });
+      said.push({ kind: 'send', channelId, text: textOf(text) });
       return posted(channelId);
     },
     dm: async (userId, text) => {
-      said.push({ kind: 'dm', userId, text });
+      said.push({ kind: 'dm', userId, text: textOf(text) });
       return posted(`dm:${userId}`);
     },
     dmChannel: async (userId) => `dm:${userId}`,
     reply: async (channelId, root, text) => {
-      said.push({ kind: 'reply', channelId, root, text });
+      said.push({ kind: 'reply', channelId, root, text: textOf(text) });
       return posted(channelId);
     },
     react: async (channelId, messageId, emoji, on) => {
