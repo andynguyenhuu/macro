@@ -16,9 +16,12 @@ the gateway `/email` prefix.
   `outbound/imap_connection/recovery.rs` commits each nonce claim before RPC.
   Keep activate/abandon/defer fenced, with no pooled connection across engine IO.
   Established IMAP work has no service-wide rollout polling.
-  Only a typed engine `SendUnavailable` proves no message-body byte was submitted and
-  terminates the draft as failed. Keep generic 503/timeouts uncertain; never
-  infer safe resubmission from them or from the presence of a remote draft.
+  Only a typed engine `SendUnavailable` proves no message was submitted and
+  terminates the draft as failed. The engine's Submit is idempotent
+  (`submission_replayable`): a delivery left Submitting, or answered with
+  `ShuttingDown` or a lost lease (409), is submitted again and the engine
+  returns any outcome it committed. Never infer non-delivery from a missing
+  Sent copy or from the presence of a remote draft.
 
 - `src/main.rs` / `src/lib.rs`: entrypoint and `run()`.
 - `src/api.rs` + `src/api/context.rs`: HTTP surface and `ApiContext`.
