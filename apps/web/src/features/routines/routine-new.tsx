@@ -11,8 +11,8 @@ import type {
 import type { ScheduleDraft } from './core/draft';
 import {
   clearRoutineComposerDraft,
-  loadRoutineComposerDraft,
   draftSlot,
+  loadRoutineComposerDraft,
   loadTemplateComposerDraft,
   saveRoutineComposerDraft,
 } from './draft-storage';
