@@ -33,8 +33,20 @@ to YAML, plus the files derived from them (`checks.lock`,
   with its `INTERNAL_API_KEY` (from Doppler via `DOPPLER_TOKEN`); it has no
   database access. `scripts/build_rollout_cli.sh` builds `CLI_BIN` of
   `CLI_PACKAGE` (with `CLI_FEATURE` when set, and without default features
-  when `CLI_DEFAULT_FEATURES=false`), as the image rollout does for
-  `image-upgrade`.
+  when `CLI_DEFAULT_FEATURES=false`).
+- `firecracker_image_rollout.rs` rolls an agent image out to `dev` or `prod`
+  through the same jobs, and no job holds database credentials. It builds
+  the same static `teammates_admin`; the roll-out job (a small runner)
+  presigns the image files with the bucket credentials, reads that
+  environment's harness `INTERNAL_API_KEY` from Doppler (`agent-harness-service`
+  config `dev` or `prd`) with `AGENT_HARNESS_DOPPLER_TOKEN`, and runs
+  `teammates_admin images upgrade --yes --wait`. That token is a secret of
+  the GitHub environment `firecracker-image-rollout-<env>` the roll-out
+  binds, whose required reviewers gate prod; validate fails when that
+  environment is missing (or, for prod, has no required reviewer) and
+  when the run was not dispatched from `main`. The image bucket is shared, so a version built
+  for dev is reused for prod
+  (`docs/runbooks/firecracker-computers-rollout.md`).
 - `main_tests.rs` runs the test suites after pushes to `main`: it calls
   `web_app_tests.rs` and `cloud_storage_tests.rs`, which reuse the jobs of the
   PR checks `web_app_check_main.rs` and `code_check_cloud_storage.rs`, over

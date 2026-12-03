@@ -14,6 +14,7 @@ macro_rules! secret {
 
 secret!(APPETIZE_API_TOKEN);
 secret!(ANDROID_RELEASE_DOPPLER_TOKEN);
+secret!(AGENT_HARNESS_DOPPLER_TOKEN);
 secret!(AWS_ACCESS_KEY);
 secret!(AWS_SECRET_ACCESS_KEY);
 secret!(CLA_CHECK_API_KEY);

@@ -1,6 +1,7 @@
-# On the in-VPC migrator runner: presign the image's files for the hosts,
-# record the upgrade in the environment's database through hosted_runtimes'
-# image-upgrade binary, and wait while the control plane carries it out.
+# Presign the image's files for the hosts, then start the upgrade through
+# the environment's harness with teammates_admin and wait while its upgrade
+# pass carries it out. The CLI holds only that environment's internal API
+# key: no database or AWS access.
 set -euo pipefail
 
 fail() {
@@ -8,14 +9,21 @@ fail() {
   exit 1
 }
 
-[ "$ENVIRONMENT" = "dev" ] || fail "environment must be dev"
-bin="$CLI_DIR/image-upgrade"
+[ "$GITHUB_REF" = refs/heads/main ] || fail "dispatch the rollout from main"
+case "$ENVIRONMENT" in
+  dev) doppler_config=dev ;;
+  prod) doppler_config=prd ;;
+  *) fail "environment must be dev or prod" ;;
+esac
+bin="$CLI_DIR/teammates_admin"
 [[ ${CLI_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "the rollout CLI checksum is missing or invalid"
 printf '%s  %s\n' "$CLI_SHA256" "$bin" | sha256sum --check --strict - \
   || fail "the rollout CLI checksum could not be verified"
 # Artifact downloads discard executable permissions.
 chmod +x "$bin"
 command -v jq >/dev/null || fail "jq is missing on this runner"
+[ -n "${AGENT_HARNESS_DOPPLER_TOKEN:-}" ] \
+  || fail "the GitHub environment has no AGENT_HARNESS_DOPPLER_TOKEN"
 
 [[ "${NIX_CACHE_URL:-}" =~ ^s3://([a-z0-9.-]+)\?(.*&)?region=([a-z0-9-]+) ]] \
   || fail "the NIX_CACHE_URL repository variable is not an s3:// URL with a region"
@@ -34,8 +42,8 @@ secrets=$(mktemp -d "$RUNNER_TEMP/rollout.XXXXXX")
 chmod 700 "$secrets"
 trap 'rm -rf "$secrets"' EXIT
 
-# Six hours: the hosts download within the staging step; the URLs are
-# dropped from the database once the image is staged.
+# Six hours: the hosts download within the staging step; the harness drops
+# the URLs once the image is staged.
 sources='[]'
 for name in vmlinux rootfs.ext4 boot_args; do
   # Named by its contents, as the build job uploaded it.
@@ -50,29 +58,33 @@ done
 jq -n --arg image "$IMAGE_VERSION" --argjson sources "$sources" \
   '{image: $image, sources: $sources}' >"$secrets/manifest.json"
 
-# The migrator's own credentials read the database URL; the image bucket's
-# keys are not needed for it.
-database_url=$(env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
-  aws secretsmanager get-secret-value --secret-id macro-db-dev --query SecretString --output text)
-if [[ "$database_url" != *"sslmode="* ]]; then
-  if [[ "$database_url" == *"?"* ]]; then database_url="$database_url&sslmode=require"; else database_url="$database_url?sslmode=require"; fi
+# The environment's harness internal API key, from its own Doppler config.
+curl --fail --silent --show-error --retry 3 \
+  --header "Authorization: Bearer $AGENT_HARNESS_DOPPLER_TOKEN" \
+  "https://api.doppler.com/v3/configs/config/secrets/download?project=agent-harness-service&config=$doppler_config&format=json&secrets=INTERNAL_API_KEY" \
+  >"$secrets/harness.json"
+internal_api_key=$(jq -er '.INTERNAL_API_KEY | strings | select(length > 0)' "$secrets/harness.json")
+echo "::add-mask::$internal_api_key"
+
+# No computers: the upgrade only stages the image and its goldens.
+computers=()
+count=0
+if [ -n "$COMPUTERS" ]; then
+  computers=(--computers "$COMPUTERS")
+  count=$(tr ',' '\n' <<<"$COMPUTERS" | wc -l)
 fi
-echo "::add-mask::$database_url"
-printf '%s' "$database_url" >"$secrets/database.url"
-
-upgrade_id=$(env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
-  "$bin" start --environment dev --database-url-file "$secrets/database.url" \
-  --manifest "$secrets/manifest.json" --computers "$COMPUTERS" --batch-size "$BATCH_SIZE" \
-  --idle-wait-minutes "$IDLE_WAIT_MINUTES" --reconnect-timeout-minutes "$RECONNECT_TIMEOUT_MINUTES" \
-  --created-by "$RUN_URL")
-echo "upgrade $upgrade_id recorded"
-
-# Idle wait, plus per computer a replacement and a reconnect window, plus
-# staging; the control plane carries on if this job stops waiting.
-count=$(tr ',' '\n' <<<"$COMPUTERS" | wc -l)
-timeout=$((IDLE_WAIT_MINUTES + 60 + count * (RECONNECT_TIMEOUT_MINUTES + 5)))
+# Idle wait, plus staging and goldens (the upgrade's two hours of grace),
+# plus per computer a replacement and a reconnect window; the harness
+# carries on if this job stops waiting.
+timeout=$((IDLE_WAIT_MINUTES + 120 + count * (RECONNECT_TIMEOUT_MINUTES + 5)))
 # Under the job's 360 minutes, so the cleanup above runs.
 if [ "$timeout" -gt 300 ]; then timeout=300; fi
-env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
-  "$bin" wait --environment dev --database-url-file "$secrets/database.url" \
-  --upgrade-id "$upgrade_id" --timeout-minutes "$timeout" | tee -a "$GITHUB_STEP_SUMMARY"
+
+# The dispatch and the GitHub environment's reviewers are the confirmation.
+env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AGENT_HARNESS_DOPPLER_TOKEN \
+  ENVIRONMENT="$ENVIRONMENT" INTERNAL_API_KEY="$internal_api_key" \
+  "$bin" images upgrade --version "$IMAGE_VERSION" --manifest "$secrets/manifest.json" \
+  "${computers[@]}" --batch-size "$BATCH_SIZE" \
+  --idle-wait-minutes "$IDLE_WAIT_MINUTES" --reconnect-timeout-minutes "$RECONNECT_TIMEOUT_MINUTES" \
+  --created-by "$RUN_URL" --yes --wait --timeout-minutes "$timeout" \
+  | tee -a "$GITHUB_STEP_SUMMARY"

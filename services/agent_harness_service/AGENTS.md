@@ -387,8 +387,8 @@ network/resource-only Pulumi stacks; they do not host extra agent processes.
   computer that gave up as the operator (`Event::OperatorRetry`).
 - The operator's image upgrade pass (every 10 s, every environment) advances
   the one unfinished image upgrade (`hosted_runtimes::domain::image_upgrade`),
-  which the Firecracker image rollout workflow records with the
-  `image-upgrade` binary.
+  which the Firecracker image rollout workflow starts through
+  `/internal/image-upgrades` (below).
 - The runtime update pass (every 10 s) and the release rollout pass (every
   30 s, `computers::release_rollout`) run in every environment; release
   channel rows decide what rolls, and with none nothing does. The rollout
@@ -401,15 +401,17 @@ network/resource-only Pulumi stacks; they do not host extra agent processes.
   update pass checks bundles against: keep the two naming one bucket. The
   rollout pass runs on the hosts the operator drives (`driven_hosts`).
   See hosted_runtimes' `domain::release_rollout`.
-- `src/runtime_operations.rs`: the operator's teammate runtime routes,
-  internal key only (`hosted_runtimes::inbound::operator_router`):
+- `src/runtime_operations.rs`: the operator's teammate runtime and image
+  routes, internal key only (`hosted_runtimes::inbound::operator_router`):
   `/internal/release-channels*` (list, create, settings, candidate,
   target, promote, pause, resume, pin; `ChannelAdmin` over MacroDB and the
   release catalog in `TEAMMATE_RUNTIME_BUCKET`) and, where a fleet is
   attached, `/internal/runtime-updates*` (request one computer's update,
-  read its outcome). `teammates_admin channels` and `runtime` call them,
-  as does the Agent runtime rollout workflow; answers carry ids, versions,
-  settings and counts, never the bundle's presigned URL.
+  read its outcome) and `/internal/image-upgrades*` (start an image
+  upgrade, read it and its computers). `teammates_admin channels`,
+  `runtime` and `images` call them, as do the Agent runtime and
+  Firecracker image rollout workflows; answers carry ids, versions,
+  settings, states and counts, never a presigned URL.
 - `src/computers/agent_enrollment.rs`: the operator's `AgentEnrollmentSource`;
   every computer creation asks the auth service's internal
   `/internal/team_agent_enrollment` route, so an agent computer never enrolls

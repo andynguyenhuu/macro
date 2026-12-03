@@ -335,21 +335,19 @@ stages image files on a host. The harness's goldens pass (every 60 s,
 files: a host lacking the image logs `a host lacks an image new computers are
 created from; an image upgrade stages it`.
 
-Today the **Firecracker image rollout** workflow, the `image-upgrade` CLI and
-the harness's image upgrade pass are dev only (`image_upgrades_allowed` in
-`services/agent_harness_service/src/computers.rs`). This section needs the
-change that adds `prod` to all three, deployed to production. That change
-must cover:
+The **Firecracker image rollout** workflow takes `environment=prod` and an
+empty computer list, and the harness runs its image upgrade pass in every
+environment. The roll-out job starts the upgrade through prod's harness
+(`teammates_admin images upgrade`, `/internal/image-upgrades`) with prod's
+`INTERNAL_API_KEY`; it holds no database credentials. Before the first prod
+run (see `docs/runbooks/firecracker-computers-rollout.md`, **Rolling out to
+an environment**):
 
-- the workflow's `environment` choice, its input check, and its roll-out
-  job, which reads the `macro-db-dev` secret and passes `--environment dev`;
-- the `image-upgrade` CLI's `Environment`, which accepts only `dev`;
-- **a rollout with no computers.** Today the workflow, the CLI and the
-  domain all require 1 to 50 existing computers. A new production fleet has
-  none, so it can't stage an image, so it gets no golden, so it can't create
-  its first computer. **Blocker** until the change allows an empty list;
-- `image_upgrades_allowed`, which also turns on the runtime update pass, so
-  enabling it in production starts teammate runtime updates there too.
+- the GitHub environment `firecracker-image-rollout-prod` exists, requires a
+  reviewer (validate refuses it otherwise) and allows only `main`;
+- it holds `AGENT_HARNESS_DOPPLER_TOKEN`, a read-only Doppler service token
+  for `agent-harness-service`'s `prd` config only;
+- production runs a harness with the image upgrade routes.
 
 1. Choose an image already proven on dev. Read its version and source commit
    from a successful dev run:
@@ -372,11 +370,11 @@ must cover:
 
 3. **Needs approval.** Dispatch **Firecracker image rollout** from `main`
    with `environment=prod`, `image_version` and `source_sha` from step 1, the
-   computer ids to move (empty on a new fleet, once allowed), `batch_size`,
+   computer ids to move (empty on a new fleet), `batch_size`,
    `idle_wait_minutes` and `reconnect_timeout_minutes`. The run first checks
    `packages/teammate` at `source_sha` (`bun run check`) and refuses to build
-   if it fails; it then publishes (or reuses) the files and records the
-   upgrade. The harness stages the image on every admitting host and builds
+   if it fails; it then publishes (or reuses) the files and, once a
+   reviewer approves the roll-out job, starts the upgrade through the harness. The harness stages the image on every admitting host and builds
    its goldens for every shape new computers are created in before the
    upgrade rolls.
 4. If `COMPUTERS_IMAGE` and `COMPUTERS_AGENT_IMAGE` in `prd` do not already

@@ -34,7 +34,7 @@ rebooted on 2026-11-27. The instance now:
   `jq` and `git`. Its `cargo` forwards only `cargo sqlx`, which deploys of
   commits from before the switch to `sqlx` call, and fails anything else with
   a pointer here. A job that needs a Rust tool builds it on Namespace and
-  hands the binary over as an artifact, as the Firecracker image rollout does.
+  hands the binary over as an artifact.
 - restarts a runner process that exits (`Restart=always`).
 - is rebooted by EC2 after 3 minutes of failed instance status checks, and
   recovered onto new hardware after 2 minutes of failed system status checks

@@ -1,7 +1,18 @@
 //! `Firecracker image rollout` — rolls a new guest image onto chosen running
 //! Firecracker computers (`hosted_runtimes::domain::image_upgrade`), by hand
-//! (`workflow_dispatch`). Development only: `environment` accepts only `dev`,
-//! checked before anything else runs.
+//! (`workflow_dispatch`). Dev and prod run the same jobs and scripts; the
+//! environment is data: the harness the roll-out calls, the Doppler config
+//! its internal API key comes from, and the GitHub environment
+//! `firecracker-image-rollout-<environment>` the roll-out binds. That
+//! environment holds `AGENT_HARNESS_DOPPLER_TOKEN`, a Doppler token for
+//! that environment's `agent-harness-service` config, and its protection
+//! rules (prod: a required reviewer, `main` only) gate the roll-out before
+//! the key is read. `validate` fails when the GitHub environment does not
+//! exist, since binding a missing one creates it unprotected, when prod's
+//! has no required reviewer, and when the run is not from `main`, whose
+//! commit the CLI is built from. No job holds
+//! database credentials. The image files live in one bucket for every
+//! environment, so a version tested on dev rolls out to prod unchanged.
 //!
 //! 1. `validate`: the inputs. The image version is immutable
 //!    (`<name>/<YYYY-MM-DD><letter>`, never a branch or `latest`), built from a
@@ -11,21 +22,25 @@
 //!    changes green apart can break it together on `main`, so the image is
 //!    never built from a commit they fail on. Runs on a reused version too,
 //!    since it is only an install and the package's checks.
-//! 3. `build`: build a portable `image-upgrade` from the workflow's commit
-//!    and record its checksum. Build `.#macro-box-firecracker` at the image
-//!    commit and publish the compressed files and digests to the cache bucket.
-//!    Reuse the manifest for an already published version from that commit.
-//! 4. `roll out`: on the in-VPC migrator runner, with the environment's
-//!    database URL, verify the binary, presign the files, record the upgrade
-//!    through `hosted_runtimes`' `image-upgrade`, then wait for it. The control
-//!    plane's upgrade pass stages the image on the hosts, moves idle computers
-//!    `batch_size` at a time, and rolls a computer back (pausing the upgrade)
-//!    when macrod does not come back.
+//! 3. `build`: build a static `teammates_admin` (without `mail`) from the
+//!    workflow's commit and record its checksum. Build
+//!    `.#macro-box-firecracker` at the image commit and publish the
+//!    compressed files and digests to the cache bucket. Reuse the manifest
+//!    for an already published version from that commit. Neither this nor
+//!    the checks depend on the environment.
+//! 4. `roll out`: on a small runner, verify the binary, presign the files
+//!    with the bucket's credentials, read the environment's harness
+//!    `INTERNAL_API_KEY` from Doppler, and run `teammates_admin images
+//!    upgrade --wait` against that environment's harness. Its upgrade pass
+//!    stages the image on the hosts, moves idle computers `batch_size` at a
+//!    time, and rolls a computer back (pausing the upgrade) when macrod does
+//!    not come back. With no computers named, it only stages the image and
+//!    builds its goldens on every admitting host.
 
 use gh_workflow::expr::typed::{JobHandle, JobOutput, StepHandle, StepOutput, Str, github, input};
 use gh_workflow::{
-    Concurrency, Env, Event, Job, Level, Permissions, Run, Step, Workflow, WorkflowDispatch,
-    WorkflowInput,
+    Concurrency, Env, Environment, Event, Job, Level, Permissions, Run, Step, Workflow,
+    WorkflowDispatch, WorkflowInput,
 };
 
 use crate::workflows::actions::{ActionsCheckout, ActionsDownloadArtifact};
@@ -70,14 +85,16 @@ pub fn firecracker_image_rollout() -> Workflow {
     Workflow::new("Firecracker image rollout")
         .permissions(Permissions {
             contents: Some(Level::Read),
+            // `validate` reads the GitHub environment the roll-out binds.
+            actions: Some(Level::Read),
             ..Default::default()
         })
         .on(Event::default().workflow_dispatch(
             WorkflowDispatch::default()
                 .add_input(
                     "environment",
-                    WorkflowInput::choice(["dev"])
-                        .description("Where to roll out; dev only")
+                    WorkflowInput::choice(["dev", "prod"])
+                        .description("Where to roll out")
                         .required(true),
                 )
                 .add_input(
@@ -95,8 +112,12 @@ pub fn firecracker_image_rollout() -> Workflow {
                 .add_input(
                     "computers",
                     WorkflowInput::string()
-                        .description("Computer ids, comma-separated, in the order they move")
-                        .required(true),
+                        .description(
+                            "Computer ids, comma-separated, in the order they move; \
+                             empty stages the image and its goldens only",
+                        )
+                        .required(false)
+                        .default(""),
                 )
                 .add_input(
                     "batch_size",
@@ -131,6 +152,12 @@ pub fn firecracker_image_rollout() -> Workflow {
         .add_job(CHECK_TEAMMATE, check_teammate())
         .add_job(BUILD, build())
         .add_job("roll-out", roll_out())
+}
+
+/// The GitHub environment the roll-out binds: named for this workflow, so
+/// no other workflow shares its reviewers or its secrets.
+fn github_environment() -> String {
+    format!("firecracker-image-rollout-{}", input::<Str>("environment"))
 }
 
 /// The inputs as the scripts read them.
@@ -173,7 +200,9 @@ fn validate() -> Job {
                 .run(include_str!(
                     "scripts/firecracker_image_rollout_validate.sh"
                 ))
-                .shell("bash"),
+                .shell("bash")
+                .add_env(("GH_TOKEN", github().token()))
+                .add_env(("ROLLOUT_ENVIRONMENT", github_environment())),
         ))
 }
 
@@ -245,9 +274,10 @@ fn build() -> Job {
             Step::new("Build the rollout CLI")
                 .run(include_str!("scripts/build_rollout_cli.sh"))
                 .id(BUILD_CLI.id())
-                .add_env(("CLI_PACKAGE", "hosted_runtimes"))
-                .add_env(("CLI_BIN", "image-upgrade"))
-                .add_env(("CLI_FEATURE", "image-upgrade-cli"))
+                .add_env(("CLI_PACKAGE", "teammates_admin"))
+                .add_env(("CLI_BIN", "teammates_admin"))
+                // Without `mail`, which links Kafka's C library.
+                .add_env(("CLI_DEFAULT_FEATURES", "false"))
                 .shell("bash"),
         )
         .add_step(steps::upload_artifact(CLI_ARTIFACT, CLI_PATH))
@@ -271,7 +301,13 @@ fn roll_out() -> Job {
     Job::default()
         .name(format!("Roll out ({})", input::<Str>("environment")))
         .needs(vec![BUILD.to_string()])
-        .runs_on(runners::DB_MIGRATOR)
+        // The environment's protection rules hold the roll-out, and its
+        // Doppler token, until they pass.
+        .environment(Environment {
+            name: github_environment(),
+            url: None,
+        })
+        .runs_on(runners::Runner::Small.to_string())
         .timeout_minutes(360u32)
         .add_env(("FILES_DIR", FILES_PATH.as_str()))
         .add_env(("CLI_DIR", CLI_PATH.as_str()))
@@ -283,10 +319,14 @@ fn roll_out() -> Job {
                 .step(),
         )
         .add_step(with_bucket(with_inputs(
-            Step::new("Record the upgrade and wait for it")
+            Step::new("Start the upgrade and wait for it")
                 .run(include_str!("scripts/firecracker_image_rollout_run.sh"))
                 .shell("bash")
                 .add_env(("CLI_SHA256", BUILD.outputs.cli_sha256.read()))
+                .add_env(Env::new(
+                    "AGENT_HARNESS_DOPPLER_TOKEN",
+                    vars::AGENT_HARNESS_DOPPLER_TOKEN,
+                ))
                 .add_env(Env::new(
                     "RUN_URL",
                     format!(

@@ -145,14 +145,18 @@ not shared across `zfs send`.
   there. Placement does not look at goldens.
 - **Who moves**: new purchases always restore the newest golden.
   An existing computer keeps its image until an operator's rolling upgrade
-  moves it: the **Firecracker image rollout** workflow (dev only for now;
-  inputs: the immutable version, the `main` commit it is built from, the
-  computer ids, batch size, idle wait and reconnect timeout). It refuses a
+  moves it: the **Firecracker image rollout** workflow (inputs: `dev` or
+  `prod`, the immutable version, the `main` commit it is built from, the
+  computer ids, batch size, idle wait and reconnect timeout; see
+  **Rolling out to an environment** below). It refuses a
   commit where `packages/teammate`'s `bun run check` (typecheck and tests)
   fails, before building anything. It builds
   `.#macro-box-firecracker`, publishes the files with their SHA-256 to the Nix
-  cache bucket, and builds the rollout CLI. The in-VPC migrator runner verifies
-  the CLI's checksum and uses it to record the upgrade.
+  cache bucket, and builds a static `teammates_admin`. The roll-out job
+  verifies its checksum, presigns the files, and runs `teammates_admin
+  images upgrade --wait` against the environment's harness
+  (`/internal/image-upgrades`) with that harness's `INTERNAL_API_KEY`: no
+  database access.
   Subsequent rollouts of the same version and source commit reuse its
   published manifest. The harness's upgrade pass stages the image on each
   host of the named computers and on every admitting Firecracker host
@@ -174,6 +178,35 @@ not shared across `zfs send`.
   forced. Hibernated computers are skipped. Two hours after the idle
   deadline whatever is unfinished stops: waiting computers are skipped, and
   one still mid-upgrade is logged for an operator.
+- **Rolling out to an environment**: dev and prod run the same jobs and
+  scripts; the environment picks only the harness (`AgentHarnessServiceUrl`),
+  the Doppler config its `INTERNAL_API_KEY` is read from
+  (`agent-harness-service` `dev` or `prd`), and the GitHub environment the
+  roll-out job binds, `firecracker-image-rollout-<environment>`. Every
+  environment shares the one image bucket (`NIX_CACHE_URL`), so roll a
+  version out to dev first and then dispatch the same version and source
+  commit for prod: the build job reuses the published manifest, and prod
+  gets exactly the files dev ran. Leave `computers` empty to only stage the
+  image and build its goldens on every admitting host (a first rollout
+  before any computer exists); the run then succeeds once every admitting
+  host is ready. Dispatch it from `main`: the CLI it runs is built from the
+  workflow's commit, so validate refuses any other ref. Before the first
+  run in an environment:
+  - the GitHub environment `firecracker-image-rollout-<environment>` exists
+    (validate fails otherwise: a job that names a missing environment
+    creates it with no protection; for prod it also fails without a
+    required reviewer) and holds the secret
+    `AGENT_HARNESS_DOPPLER_TOKEN`, a read-only Doppler service token for
+    `agent-harness-service`'s config of that environment only. The prod
+    one requires a reviewer and allows only `main`, so the prod key is
+    read only after approval;
+  - the presigned URLs come from the repository `AWS_ACCESS_KEY` /
+    `AWS_SECRET_ACCESS_KEY` that publish the image, the same for both;
+  - the environment runs a harness with `/internal/image-upgrades` and the
+    image upgrade pass (every environment), and at least one registered,
+    admitting Firecracker host can fetch the bucket's presigned URLs. With
+    no admitting host and no computers, a run stages nothing and still
+    succeeds.
 - **The image supplies the baseline runtime**: an agent teammate starts
   with the image's runtime, the published release that
   `nix/macro-box/image-runtime.json` pins, not the runtime of the commit the

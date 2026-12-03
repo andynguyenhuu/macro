@@ -75,9 +75,11 @@ read it before changing behaviour.
   when macrod does not come back; with no computers named, only the
   staging), advanced by the upgrade pass (every environment,
   `agent_harness_service`). One unfinished upgrade at a time, leased by one
-  replica; computers under way are held like a move's. Recorded by the
-  `image-upgrade` binary (`src/bin/image_upgrade.rs`, feature
-  `image-upgrade-cli`), which the Firecracker image rollout workflow runs.
+  replica; computers under way are held like a move's. Started and read
+  through the operator (`ImageUpgradeAdmin`, `POST /internal/image-upgrades`,
+  `GET /internal/image-upgrades/{id}` in `inbound/operator_router.rs`),
+  which `teammates_admin images` and the Firecracker image rollout workflow
+  call; the views never carry the presigned source URLs.
 - Goldens: staging an upgrade also stages on every admitting Firecracker
   host (`operator/hosts.rs` `admitting_firecracker_hosts`) and has each
   build the image's golden for every shape in
