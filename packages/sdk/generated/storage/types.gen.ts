@@ -6904,7 +6904,7 @@ export type CrmTeamSettingsResponse = {
      */
     delete_records_role: CrmPermissionRole;
     /**
-     * Who can change the deal stage set in CRM settings.
+     * Who can change the default stages for new pipelines.
      */
     edit_stages_role: CrmPermissionRole;
     /**
