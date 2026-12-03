@@ -27,8 +27,6 @@ const [records, setRecords] = createSignal<readonly CrmRecordRef[]>([]);
 const [section, setSection] = createSignal<CrmRecordSection>();
 const [settingsOpen, setSettingsOpen] = createSignal(false);
 const [searchText, setSearchText] = createSignal('');
-const [stageFilter, setStageFilter] = createSignal<string[]>([]);
-const [ownerFilter, setOwnerFilter] = createSignal<string[]>([]);
 export const [recordMounts, setRecordMounts] = createSignal(0);
 export const [recordDisposals, setRecordDisposals] = createSignal(0);
 export const [selectedIds, setSelectedIds] = createSignal<readonly string[]>(
@@ -132,10 +130,6 @@ export function useCrmWorkspace() {
     withReplaceHistory: (apply: () => void) => apply(),
     searchText,
     setSearchText,
-    stageFilter,
-    setStageFilter,
-    ownerFilter,
-    setOwnerFilter,
     queryFilters,
     peopleVisibility: {
       canShowRemoved: () => false,
@@ -171,7 +165,6 @@ export function useCrmWorkspace() {
       focus: { set: () => {} },
       selection: { clear: () => setSelectedIds([]), selected: () => [] },
       predicates: { set: () => {}, isActive: () => false, toggle: () => {} },
-      grouping: { setActiveGroupId: () => {} },
       sort: { setAll: () => {} },
     },
     source: {},
@@ -217,9 +210,7 @@ export const ConnectorImportSidebar = () => null;
 export const MobileFilterDrawer = () => null;
 export const SoupActiveFiltersBar = () => null;
 export const SoupFiltersBar = () => null;
-export const SoupViewContextGroup = () => null;
 export const SoupViewContextSort = () => null;
-export const UnifiedFilterDropdown = () => null;
 export const useFilterRefinements = () => ({
   consolidatedFiltersList: () => [],
 });
