@@ -1,4 +1,4 @@
-import { DEFAULT_ROUTE } from '@app/constants/defaultRoute';
+import { DEFAULT_ROUTE, TOUCH_LAUNCH_ROUTE } from '@app/constants/defaultRoute';
 import { useCheckoutCompletionListener } from '@app/features/paywall/use-checkout-completion-listener';
 import { prefetchChannelTarget } from '@channel/queries/prefetch-channel-target';
 import {
@@ -6,6 +6,7 @@ import {
   SessionExpiredRedirect,
 } from '@components/app/SessionExpiredRedirect';
 import { isNativeMobilePlatform } from '@core/mobile/isNativeMobilePlatform';
+import { isTouchDevice } from '@core/mobile/isTouchDevice';
 import { hasLoginCookie } from '@core/util/cookies';
 import { fireAndForget } from '@core/util/fireAndForget';
 import { consumePostLoginRedirect } from '@core/util/postLoginRedirect';
@@ -120,7 +121,9 @@ export function BasePathComponent() {
 
   // Preserve existing query parameters when redirecting
   const queryString = () => getCurrentQueryString(location.search);
-  const redirectPath = () => `${DEFAULT_ROUTE}${queryString()}`;
+  const launchRoute = () =>
+    isTouchDevice() ? TOUCH_LAUNCH_ROUTE : DEFAULT_ROUTE;
+  const redirectPath = () => `${launchRoute()}${queryString()}`;
 
   return (
     <Switch>
