@@ -487,9 +487,18 @@ export const ended = (
           ? 'queued'
           : 'blocked'
         : 'failed';
-  const { blocker: _, ...unblocked } = digest;
+  // The blocker an answer resumes it from is the one open now; a job that
+  // waits or finishes keeps none, so a later run never goes back to an old one.
+  const { blocker, answeredBlocker: _, ...rest } = digest;
   return {
-    ...(answered ? unblocked : digest),
+    ...rest,
+    ...(answered
+      ? blocker === undefined
+        ? {}
+        : { answeredBlocker: blocker }
+      : blocker === undefined
+        ? {}
+        : { blocker }),
     status,
     ...(digest.run === undefined
       ? {}
