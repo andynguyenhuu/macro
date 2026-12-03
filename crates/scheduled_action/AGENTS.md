@@ -440,8 +440,24 @@ each run.
   require the caller's `enable-routine-sharing` PostHog flag. Missing flags,
   missing configuration, and failed evaluations return 404. Owner unsharing
   stays available. Activating creates the caller's own routine with `template_id`
-  pointing back and the published appearance snapshot. Filling variables happens
+  pointing back and the published appearance snapshot, and records the
+  template's version on it (`template_version`). Filling variables happens
   in the client.
+- Template versions: a republish bumps `scheduled_action_template.version`
+  only when the name, description, trigger or task changed (variables and
+  appearance alone don't), and each version's snapshot is kept in
+  `scheduled_action_template_version`. A bump tells the
+  `TemplateUpdateObserver` the routines derived from the template (at most
+  `MAX_UPDATE_NOTIFICATIONS`, span `routine.template.publish_fanout`); the
+  host's adapter (`services/agent_harness_service/src/scheduling/routine_template_notifications.rs`)
+  sends each owner an inbox-only `routine_template_updated` notification on a
+  task tracker, and failures never fail the publish. The routine's owner reads
+  the offer at `GET .../{id}/template-update` (the template, the version last
+  accepted and ignored, and `previous`, the snapshot at the accepted version),
+  ignores it (`template_ignored_version`, until the next version) or accepts
+  it: an ordinary update of the routine, then `template_version` is recorded.
+  All three are owner-only and behind the sharing flag. Unsharing deletes the
+  history, so a re-shared template starts again at version 1.
 - Event triggers follow the owner's `enable-event-routines` PostHog flag
   (`domain/event_rollout.rs`): saving one needs it, and dispatch cancels runs
   (`NotEnabled`) for owners without it. Pausing an event routine never needs
