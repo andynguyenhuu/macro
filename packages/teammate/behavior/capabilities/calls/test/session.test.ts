@@ -14,6 +14,7 @@ import {
   cutOffText,
   followUpMs,
   namePattern,
+  newsMarker,
   onlyWhatsForAgent,
   replyStream,
   type Speech,
@@ -497,6 +498,31 @@ test('a real session replies through the brain (it needs an llm object to reply 
   await session.close();
 });
 
+test('a real session asked to speak up with news replies with the news, not the last line again', async () => {
+  const asks: string[] = [];
+  const session = new voice.AgentSession({ llm: new BrainLlm() });
+  const turns = agentTurns({
+    brain: stubBrain((content) => asks.push(content)),
+    speakers: ann(1),
+    addressing: addressing({ name: 'Sam' }),
+    emit: () => undefined,
+    now: () => 0,
+    time: realTime,
+    flush: FlushSentinel,
+  });
+  await session.start({ agent: new VoiceAgent(turns) });
+  await session.run({ userInput: 'can you hear me' }).wait();
+  turns.news([drawn], true);
+  await session
+    .generateReply({ instructions: newsMarker, allowInterruptions: true })
+    .waitForPlayout();
+  expect(asks).toEqual([
+    'Ann [macro|a] says to you: can you hear me',
+    sayContent([drawn], silent),
+  ]);
+  await session.close();
+});
+
 // Leaving: it says why, and only then leaves; it can't get stuck doing it.
 
 const speech = (playout: Promise<void>) => {
@@ -630,23 +656,50 @@ test('news goes with the next line said to the agent, once', async () => {
   ]);
 });
 
+/** The reply the voice is asked for when the agent speaks up with its news. */
+const newsTurn = () => {
+  const chat = new llm.ChatContext();
+  chat.addMessage({ role: 'system', content: `Instructions.\n${newsMarker}` });
+  chat.addMessage({ role: 'user', content: 'an older line' });
+  return chat;
+};
+
 test('a finish makes the agent speak up with it; a start alone, or news while uninvited, waits for a line', async () => {
   const asks: string[] = [];
   const turns = turnsWith(asks);
   turns.news([begun], true);
   expect(turns.newsWaiting()).toBe(false);
-  expect(turns.announcement()).toBeUndefined();
   turns.news([drawn], false);
   expect(turns.newsWaiting()).toBe(false);
   turns.news([drawn], true);
   expect(turns.newsWaiting()).toBe(true);
-  const said = turns.announcement();
-  expect(said).toBeDefined();
-  if (said !== undefined) await read(said);
-  // Everything waiting went with it, so nothing is said twice.
+  await read(turns.reply(newsTurn()));
+  // Everything waiting went with it, so nothing is said twice, and the
+  // older line in the chat isn't answered again.
   expect(asks).toEqual([sayContent([begun, drawn, drawn], silent)]);
   expect(turns.newsWaiting()).toBe(false);
-  expect(turns.announcement()).toBeUndefined();
   await read(turns.reply(userSays('cool')));
   expect(asks.at(-1)).toBe(`Ann (${mention('macro|a')}) says to you: cool`);
+});
+
+test('news whose reply is cut off before a word of it is said waits again, and still speaks up', async () => {
+  const asks: string[] = [];
+  const events: string[] = [];
+  const turns = turnsWith(asks, { events });
+  turns.news([drawn], true);
+  // Someone starts talking before the agent says anything.
+  await turns.reply(newsTurn()).cancel();
+  expect(events).toContain('news.put_back');
+  expect(turns.newsWaiting()).toBe(true);
+  await read(turns.reply(userSays('sorry, go on')));
+  expect(asks.at(-1)).toBe(
+    `${askNews([drawn])}\n\nAnn [macro|a] says to you: sorry, go on`
+  );
+});
+
+test('a news reply with nothing waiting says nothing and asks the brain nothing', async () => {
+  const asks: string[] = [];
+  const turns = turnsWith(asks);
+  expect(await read(turns.reply(newsTurn()))).toEqual([]);
+  expect(asks).toEqual([]);
 });

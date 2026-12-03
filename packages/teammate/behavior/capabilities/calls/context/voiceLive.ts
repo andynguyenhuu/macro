@@ -28,7 +28,7 @@ import {
 } from '@livekit/rtc-node';
 import type { Brain } from '../brain.ts';
 import type { CallKit, CallSession, SessionNeeds } from '../join.ts';
-import { newsDesk } from '../news.ts';
+import { callQuiet, newsDesk } from '../news.ts';
 import type { ReplaySession } from '../replay.ts';
 import { replaySpeakers } from '../replay.ts';
 import {
@@ -39,7 +39,13 @@ import {
   type Publication,
   type RoomFeed,
 } from '../room.ts';
-import { addressing, agentTurns, logSession, type Turns } from '../session.ts';
+import {
+  addressing,
+  agentTurns,
+  logSession,
+  newsMarker,
+  type Turns,
+} from '../session.ts';
 import type { Emit } from '../types.ts';
 import { sessionOptions, type Voice } from '../voices.ts';
 import { clipFrameMs, clipFrames, type WorkingTime } from '../working.ts';
@@ -84,11 +90,13 @@ type AgentTurns = Turns<AudioFrame, FlushSentinel>;
  */
 export class VoiceAgent extends voice.Agent {
   readonly #turns: AgentTurns;
-  constructor(turns: AgentTurns) {
+  readonly #notForAgent: () => void;
+  constructor(turns: AgentTurns, notForAgent: () => void = () => undefined) {
     super({
       instructions: 'The real instructions live in the Pi session of brain.ts.',
     });
     this.#turns = turns;
+    this.#notForAgent = notForAgent;
   }
 
   /** Addressing: a line that isn't for the agent gets no reply. */
@@ -96,8 +104,10 @@ export class VoiceAgent extends voice.Agent {
     _chat: llm.ChatContext,
     message: llm.ChatMessage
   ): Promise<void> {
-    if (!(await this.#turns.heard(message.textContent ?? '')))
+    if (!(await this.#turns.heard(message.textContent ?? ''))) {
+      this.#notForAgent();
       throw new voice.StopResponse();
+    }
   }
 
   override async llmNode(chat: llm.ChatContext) {
@@ -353,9 +363,42 @@ export const live = ({
       flush: FlushSentinel,
     });
 
+    const after = (ms: number, run: () => void) => {
+      const timer = setTimeout(run, ms);
+      return () => clearTimeout(timer);
+    };
+    /** News waits for a quiet call (`news.ts`): never over anyone, the agent's own words included. */
+    const desk = newsDesk({
+      quiet: () => turns.newsWaiting() && calm.quiet(),
+      speak: () => {
+        try {
+          made.generateReply({
+            instructions: newsMarker,
+            allowInterruptions: true,
+          });
+        } catch (error) {
+          // A session already closing: the news goes with nothing.
+          emit('news.error', { error: String(error) });
+        }
+      },
+      after,
+    });
+    const calm = callQuiet({ after, changed: () => desk.poke() });
+    const linkedVoice = 'linked';
+    made.on(voice.AgentSessionEventTypes.AgentStateChanged, ({ newState }) =>
+      calm.agent(newState === 'listening' || newState === 'idle')
+    );
+    made.on(voice.AgentSessionEventTypes.UserStateChanged, ({ newState }) =>
+      calm.talking(linkedVoice, newState === 'speaking')
+    );
+    // Speech that made no words is no line to wait on.
+    made.on(voice.AgentSessionEventTypes.UserTranscriptionTimeout, () =>
+      calm.settled()
+    );
+
     /** Someone else said something to the agent: the session turns to them and answers. */
     const turnTo = async (who: string, name: string, text: string) => {
-      if (!(await turns.overheard(who, name, text))) return;
+      if (!(await turns.overheard(who, name, text))) return calm.settled();
       link(who);
       made.clearUserTurn();
       made.generateReply({ userInput: text });
@@ -367,6 +410,11 @@ export const live = ({
         const listener = await makeSession({ voice: false });
         const input = new FedInput();
         listener.input.audio = input;
+        // Everyone else on the call counts for quiet too.
+        listener.on(
+          voice.AgentSessionEventTypes.UserStateChanged,
+          ({ newState }) => calm.talking(who, newState === 'speaking')
+        );
         listener.on(voice.AgentSessionEventTypes.Error, ({ error }) =>
           emit('ear.error', {
             who,
@@ -401,25 +449,7 @@ export const live = ({
       if (typeof ear === 'object') void ear.close().catch(() => undefined);
     };
 
-    /** News waits for a quiet call: the agent idle, nobody talking. */
-    const desk = newsDesk({
-      quiet: () =>
-        turns.newsWaiting() &&
-        (made.agentState === 'listening' || made.agentState === 'idle') &&
-        made.userState !== 'speaking',
-      speak: () => {
-        const text = turns.announcement();
-        if (text !== undefined) made.say(text, { allowInterruptions: true });
-      },
-      after: (ms, run) => {
-        const timer = setTimeout(run, ms);
-        return () => clearTimeout(timer);
-      },
-    });
-    made.on(voice.AgentSessionEventTypes.AgentStateChanged, desk.poke);
-    made.on(voice.AgentSessionEventTypes.UserStateChanged, desk.poke);
-
-    const agent = new VoiceAgent(turns);
+    const agent = new VoiceAgent(turns, calm.settled);
     return {
       start: (room) => {
         joined = room;
@@ -458,8 +488,13 @@ export const live = ({
         turns.news(news, speakUp);
         desk.poke();
       },
+      hush: () => {
+        desk.stop();
+        calm.stop();
+      },
       close: async () => {
         desk.stop();
+        calm.stop();
         for (const who of [...ears.keys()]) closeEar(who);
         await made.close();
       },

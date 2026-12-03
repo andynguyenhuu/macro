@@ -49,3 +49,23 @@ test('code and existing tags are left as they are, even when they hold a Macro l
   ].join('\n');
   expect(mentionLinks(text, app)).toBe(text);
 });
+
+test('a titled Markdown link, an autolink and a bold link become chips; an image and an HTML link stay as they are', () => {
+  expect(mentionLinks(`[x](${app}/app/md/${doc} "Notes")`, app)).toBe(
+    chip(doc, 'md')
+  );
+  expect(mentionLinks(`see <${app}/app/md/${doc}>`, app)).toBe(
+    `see ${chip(doc, 'md')}`
+  );
+  expect(mentionLinks(`**${app}/app/task/${task}**`, app)).toBe(
+    `**${chip(task, 'task')}**`
+  );
+  const kept = [
+    `![drawing](${app}/app/image/${doc})`,
+    `<a href="${app}/app/md/${doc}">doc</a>`,
+    '~~~',
+    `${app}/app/md/${doc}`,
+    '~~~',
+  ].join('\n');
+  expect(mentionLinks(kept, app)).toBe(kept);
+});

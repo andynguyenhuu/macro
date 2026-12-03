@@ -2,10 +2,12 @@ import { expect, test } from 'bun:test';
 import { created, type Digest } from '../../jobs/digest.ts';
 import {
   askNews,
+  callQuiet,
   jobNews,
   newsDesk,
   sayContent,
   seenOf,
+  watchJobs,
   withPolls,
 } from '../news.ts';
 
@@ -171,4 +173,91 @@ test('a missed file change is still seen: a poll says "look again" while the wat
   release?.();
   await changes.next();
   expect(polls).toBe(3);
+});
+
+test('the call is quiet only with nobody talking, the agent idle, and no finished line still waiting on it', () => {
+  const time = timers();
+  let changes = 0;
+  const calm = callQuiet({ after: time.after, changed: () => changes++ });
+  expect(calm.quiet()).toBe(true);
+  // Two people talk over each other; one stops.
+  calm.talking('ann', true);
+  calm.talking('bob', true);
+  calm.talking('ann', false);
+  expect(calm.quiet()).toBe(false);
+  calm.talking('bob', false);
+  // They stopped, but the agent may still answer: not quiet yet.
+  expect(calm.quiet()).toBe(false);
+  // The agent answers: that settles the line, but it is speaking.
+  calm.agent(false);
+  expect(calm.quiet()).toBe(false);
+  calm.agent(true);
+  expect(calm.quiet()).toBe(true);
+  // A line that wasn't for the agent settles at once.
+  calm.talking('ann', true);
+  calm.talking('ann', false);
+  calm.settled();
+  expect(calm.quiet()).toBe(true);
+  // A line nobody answers, or with no words, settles after the wait.
+  calm.talking('ann', true);
+  calm.talking('ann', false);
+  expect(calm.quiet()).toBe(false);
+  time.fire();
+  expect(calm.quiet()).toBe(true);
+  expect(changes).toBeGreaterThan(0);
+});
+
+test('a stopped desk never speaks, even with a wait already running', () => {
+  const time = timers();
+  let spoke = 0;
+  const desk = newsDesk({
+    quiet: () => true,
+    speak: () => spoke++,
+    after: time.after,
+  });
+  desk.poke();
+  desk.stop();
+  time.fire();
+  desk.poke();
+  time.fire();
+  expect(spoke).toBe(0);
+});
+
+test('a file watch that fails to start leaves the polls going', async () => {
+  const broken: AsyncIterable<void> = {
+    [Symbol.asyncIterator]: () => ({
+      next: () => Promise.reject(new Error('ENOSPC')),
+    }),
+  };
+  let polls = 0;
+  const changes = withPolls(
+    broken,
+    async () => {
+      polls++;
+    },
+    10
+  )[Symbol.asyncIterator]();
+  await changes.next();
+  await changes.next();
+  await changes.next();
+  expect(polls).toBe(3);
+});
+
+test('news watching that fails ends quietly, said in the log, and never throws into the call', async () => {
+  const events: string[] = [];
+  const watch = watchJobs({
+    feed: {
+      list: async () => [],
+      changes: () => ({
+        [Symbol.asyncIterator]: () => ({
+          next: () => Promise.reject(new Error('gone')),
+        }),
+      }),
+    },
+    ours: all,
+    onNews: () => undefined,
+    emit: (type) => events.push(type),
+  });
+  await watch.done;
+  expect(events).toEqual(['news.error']);
 });

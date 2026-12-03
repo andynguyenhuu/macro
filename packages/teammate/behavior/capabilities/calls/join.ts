@@ -133,6 +133,8 @@ export type CallSession = Speech & {
    * once the call is quiet.
    */
   readonly notify: (news: readonly News[], speakUp: boolean) => void;
+  /** It's leaving: no more news is spoken, whatever is waiting. */
+  readonly hush: () => void;
   readonly close: () => Promise<void>;
 };
 
@@ -438,6 +440,7 @@ export const joinCall = async (
   const leaving = async (why: string): Promise<void> => {
     emit('call.leave', { why });
     news?.stop();
+    session?.hush();
     clearInterval(aloneCheck);
     stopLoopWatch();
     if (placed !== undefined) {
@@ -490,6 +493,8 @@ export const joinCall = async (
   });
 
   const leaveAfterGoodbye = async () => {
+    // The goodbye is its last word: no news after it.
+    session?.hush();
     await hungUp.add(callId).catch(ignore);
     const until = monotonic() + goodbyeMostMs;
     await clock.sleep(goodbyeStartMs);
@@ -580,6 +585,7 @@ export const joinCall = async (
 
   // The watcher moving the agent: say why to the people here, then go. No line, or nobody to hear it: just go.
   const leaveSaying = async () => {
+    session?.hush();
     const file = paths.leave(proc.pid);
     const line = (await disk.read(file).catch(ignore)) ?? '';
     const said =

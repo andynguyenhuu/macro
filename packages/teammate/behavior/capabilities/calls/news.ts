@@ -109,7 +109,7 @@ export const quietMs = 1500;
  * When to speak up: each poke (news arrived, someone started or stopped
  * talking) starts the wait again, and the agent speaks only once the call has
  * stayed quiet for `quietMs`. Anything that isn't quiet just waits for the
- * next poke.
+ * next poke. Once stopped (the agent is leaving) it never speaks again.
  */
 export const newsDesk = ({
   quiet,
@@ -125,20 +125,86 @@ export const newsDesk = ({
   readonly wait?: number;
 }) => {
   let cancel: (() => void) | undefined;
+  let stopped = false;
   return {
     poke: (): void => {
       cancel?.();
       cancel = undefined;
-      if (!quiet()) return;
+      if (stopped || !quiet()) return;
       cancel = after(wait, () => {
         cancel = undefined;
-        if (quiet()) speak();
+        if (!stopped && quiet()) speak();
       });
     },
     stop: (): void => {
+      stopped = true;
       cancel?.();
       cancel = undefined;
     },
+  };
+};
+
+/**
+ * How long a finished line may stay unanswered before the call counts as
+ * quiet anyway: end-of-turn detection, the transcript and the group screen
+ * take a few seconds at most, and a line with no words never settles.
+ */
+export const turnSettleMs = 6000;
+
+/**
+ * Whether the call is quiet, from the voice's own signals: nobody talking
+ * (the person the session hears and everyone else on their own listener), the
+ * agent neither thinking nor speaking, and no line just finished that the
+ * agent may still answer. A finished line counts until the agent starts
+ * answering it, it turns out not to be for the agent, or `turnSettleMs`.
+ */
+export const callQuiet = ({
+  after,
+  changed,
+  settleMs = turnSettleMs,
+}: {
+  readonly after: (ms: number, run: () => void) => () => void;
+  /** Told whenever the answer may have changed. */
+  readonly changed: () => void;
+  readonly settleMs?: number;
+}) => {
+  const talking = new Set<string>();
+  let agentIdle = true;
+  let lineOpen = false;
+  let cancel: (() => void) | undefined;
+  const settle = () => {
+    lineOpen = false;
+    cancel?.();
+    cancel = undefined;
+  };
+  return {
+    /** Someone started or stopped talking. */
+    talking: (who: string, now: boolean): void => {
+      if (now) talking.add(who);
+      else if (talking.delete(who)) {
+        lineOpen = true;
+        cancel?.();
+        cancel = after(settleMs, () => {
+          cancel = undefined;
+          lineOpen = false;
+          changed();
+        });
+      }
+      changed();
+    },
+    /** The agent went idle, or started thinking or speaking (which answers the open line). */
+    agent: (idle: boolean): void => {
+      agentIdle = idle;
+      if (!idle) settle();
+      changed();
+    },
+    /** The line that just finished wasn't for the agent. */
+    settled: (): void => {
+      settle();
+      changed();
+    },
+    quiet: (): boolean => agentIdle && talking.size === 0 && !lineOpen,
+    stop: settle,
   };
 };
 
@@ -174,23 +240,28 @@ export const watchJobs = ({
       emit('news.error', { error: String(error) });
       seen = new Map();
     }
-    for await (const _ of feed.changes()) {
-      if (stopped) return;
-      let now: readonly Digest[];
-      try {
-        now = await feed.list();
-      } catch (error) {
-        emit('news.error', { error: String(error) });
-        continue;
+    try {
+      for await (const _ of feed.changes()) {
+        if (stopped) return;
+        let now: readonly Digest[];
+        try {
+          now = await feed.list();
+        } catch (error) {
+          emit('news.error', { error: String(error) });
+          continue;
+        }
+        if (stopped) return;
+        const news = jobNews(seen, now, ours);
+        seen = seenOf(now);
+        if (news.length === 0) continue;
+        emit('news.jobs', {
+          news: news.map(({ id, kind }) => ({ id, kind })),
+        });
+        onNews(news);
       }
-      if (stopped) return;
-      const news = jobNews(seen, now, ours);
-      seen = seenOf(now);
-      if (news.length === 0) continue;
-      emit('news.jobs', {
-        news: news.map(({ id, kind }) => ({ id, kind })),
-      });
-      onNews(news);
+    } catch (error) {
+      // News stops; the call goes on.
+      emit('news.error', { error: String(error) });
     }
   })();
   return {
@@ -213,14 +284,23 @@ export const withPolls = (
 ): AsyncIterable<void> => ({
   [Symbol.asyncIterator]: () => {
     const source = changes[Symbol.asyncIterator]();
-    // One read of the source at a time, kept across polls.
+    // One read of the source at a time, kept across polls. A source that
+    // fails (a watch that couldn't start) leaves the polls alone.
     let next: Promise<unknown> | undefined;
+    let failed = false;
     return {
       next: async () => {
-        next ??= source.next().then(() => {
-          next = undefined;
-        });
-        await Promise.race([next, sleep(ms)]);
+        if (!failed)
+          next ??= source.next().then(
+            () => {
+              next = undefined;
+            },
+            () => {
+              failed = true;
+              next = undefined;
+            }
+          );
+        await Promise.race([...(next === undefined ? [] : [next]), sleep(ms)]);
         return { done: false, value: undefined };
       },
     };

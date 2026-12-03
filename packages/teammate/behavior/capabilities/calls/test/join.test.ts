@@ -145,6 +145,7 @@ const harness = (
     readonly news: readonly string[];
     readonly speakUp: boolean;
   }[] = [];
+  const hushed: string[] = [];
   const events: CallEvent[] = [];
   const files = new Map(Object.entries(options.files ?? {}));
   const printed: string[] = [];
@@ -277,6 +278,9 @@ const harness = (
           gone: (who) => {
             heard.push(`gone:${who}`);
           },
+          hush: () => {
+            hushed.push('hush');
+          },
           notify: (news, speakUp) => {
             notified.push({
               news: news.map(({ id, kind }) => `${id}:${kind}`),
@@ -320,6 +324,7 @@ const harness = (
     spans,
     captured,
     notified,
+    hushed,
     settle,
     run: (input: Partial<JoinInput> = {}) =>
       joinCall(ports, { kind: 'channel', id: 'ch-1', ...input }),
@@ -612,6 +617,8 @@ test('hang_up: the call is marked hung up, so it is never brought back, and it l
   h.captured.brain?.onHangUp();
   expect(await over).toMatchObject({ code: 0, why: 'hang_up tool' });
   expect(h.hungUp).toEqual(['call-1']);
+  // The goodbye is its last word: news stops before it, not at the close.
+  expect(h.hushed.length).toBeGreaterThan(0);
 });
 
 test('a join by hand has no call id until the room: its events start there', async () => {

@@ -95,19 +95,27 @@ export const mentionOf = (
 };
 
 /**
- * Parts of a message never rewritten: fenced code, inline code, and a tag
- * with its payload (a mention, a link chip), whose JSON may hold a URL.
+ * Parts of a message never rewritten: fenced code (backticks or tildes),
+ * inline code, a tag with its payload (a mention, a link chip), whose JSON
+ * may hold a URL, and an HTML tag with attributes (an `href`).
  */
-const untouched = /```[\s\S]*?```|`[^`\n]*`|<(m-[a-z-]+)>[\s\S]*?<\/\1>/g;
-/** A Markdown link, or a bare URL. A bare URL's closing punctuation is the sentence's. */
+const untouched =
+  /```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`|<(m-[a-z-]+)>[\s\S]*?<\/\1>|<[a-zA-Z][\w-]*\s[^<>]*=[^<>]*>/g;
+/**
+ * An image (left alone: a chip can't show it), a Markdown link with an
+ * optional title, an autolink in angle brackets, or a bare URL. A bare URL's
+ * closing punctuation is the sentence's.
+ */
 const links =
-  /\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)|https?:\/\/[^\s<>()[\]`"']+/g;
-const trailing = /[.,;:!?]+$/;
+  /!\[[^\]\n]*\]\([^)\n]*\)|\[[^\]\n]*\]\((https?:\/\/[^\s)]+)(?:\s+"[^"\n]*")?\)|<(https?:\/\/[^\s<>]+)>|https?:\/\/[^\s<>()[\]`"']+/g;
+const trailing = /[.,;:!?*_]+$/;
 
 const rewrite = (text: string, appOrigin: string): string =>
   text.replace(
     links,
-    (whole: string, _label: string | undefined, target: string | undefined) => {
+    (whole: string, linked: string | undefined, angled: string | undefined) => {
+      if (whole.startsWith('!')) return whole;
+      const target = linked ?? angled;
       if (target !== undefined) return mentionOf(target, appOrigin) ?? whole;
       const end = trailing.exec(whole)?.[0] ?? '';
       const url = whole.slice(0, whole.length - end.length);

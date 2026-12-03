@@ -200,6 +200,7 @@ export const replyStream = <Flush>({
   working = () => undefined,
   now = () => 0,
   spoke = () => undefined,
+  cancelled = () => undefined,
 }: {
   readonly replies: AsyncIterable<string | ToolStart>;
   readonly turn: number;
@@ -212,6 +213,8 @@ export const replyStream = <Flush>({
   readonly now?: () => number;
   /** What the agent said in this turn, once it ends or is cut off. */
   readonly spoke?: (text: string) => void;
+  /** Told when the reply is cut off, with what of it was said by then. */
+  readonly cancelled?: (said: string) => void;
 }): ReadableStream<string | Flush> => {
   const source = replies[Symbol.asyncIterator]();
   let spoken = '';
@@ -273,6 +276,7 @@ export const replyStream = <Flush>({
       done();
       emit('turn.interrupt', { turn });
       brain.interrupt();
+      cancelled(spoken.trim());
     },
   });
 };
@@ -306,19 +310,32 @@ export type Turns<Frame, Flush> = {
   ) => ReadableStream<Frame>;
   /**
    * News about the agent's work (`news.ts`): it waits for the next line said
-   * to the agent, or for `announcement`. With `speakUp`, news worth it lets
-   * the agent speak up unasked; without (it came uninvited), it only waits.
+   * to the agent, or for a reply the voice is asked for with `newsMarker` in
+   * its instructions, which says the news instead. With `speakUp`, news worth
+   * it lets the agent speak up unasked; without (it came uninvited), it only
+   * waits. A reply cut off before a word of it was said puts its news back.
    */
   readonly news: (items: readonly News[], speakUp: boolean) => void;
   /** Whether news is waiting that the agent would speak up for. */
   readonly newsWaiting: () => boolean;
-  /**
-   * The agent speaking up with the news waiting, as text for the voice to say,
-   * or undefined if there is none it would speak up for. Takes all the news
-   * waiting, so the next line said to it doesn't carry it again.
-   */
-  readonly announcement: () => ReadableStream<string> | undefined;
 };
+
+/**
+ * In a reply's instructions, says it is the agent speaking up with its news,
+ * not answering a line: the voice is asked for it with `generateReply`, so
+ * it is cut off, segmented and kept in the chat as any reply is.
+ */
+export const newsMarker = '[speak up with your news]';
+
+/** At most this much news waits: past it, the oldest goes. */
+const mostNews = 10;
+
+const isNewsTurn = (chat: llm.ChatContext): boolean =>
+  messages(chat).some(
+    ({ role, textContent }) =>
+      (role === 'system' || role === 'developer') &&
+      (textContent ?? '').includes(newsMarker)
+  );
 
 /**
  * Everything the agent does at LiveKit's hooks, as plain functions the
@@ -354,13 +371,45 @@ export const agentTurns = <Frame extends Paced, Flush>({
   const cards = new Map<string, Promise<string>>();
   let workingSince: number | null = null;
   let talking = () => false;
-  let pending: News[] = [];
+  let pending: readonly News[] = [];
   let loud = false;
-  const takeNews = (): readonly News[] => {
-    const taken = pending;
+  type Taken = { readonly news: readonly News[]; readonly loud: boolean };
+  const takeNews = (): Taken => {
+    const taken = { news: pending, loud };
     pending = [];
     loud = false;
     return taken;
+  };
+  /** A reply cut off before it said a word: its news waits again. */
+  const putBack = (taken: Taken, said: string): void => {
+    if (said !== '' || taken.news.length === 0) return;
+    pending = [...taken.news, ...pending].slice(-mostNews);
+    loud = loud || taken.loud;
+    emit('news.put_back', { items: taken.news.length });
+  };
+  /** The agent speaking up with the news waiting, when it was asked to. */
+  const newsReply = () => {
+    const number = ++turn;
+    const taken = takeNews();
+    emit('news.say', { turn: number, items: taken.news.length });
+    const replies = (async function* () {
+      // Nothing waits any more (a line already took it): nothing to say.
+      if (taken.news.length === 0) return;
+      yield* brain.ask(number, sayContent(taken.news, silent));
+    })();
+    return replyStream({
+      replies,
+      turn: number,
+      brain,
+      emit,
+      flush,
+      working: (since) => {
+        workingSince = since;
+      },
+      now: time.now,
+      spoke: addressed.said,
+      cancelled: (said) => putBack(taken, said),
+    });
   };
   // Off from the VAD's "speaking", on again 700 ms after: it only reads the state, interruption stays stock.
   const working = unlessTalking(
@@ -410,6 +459,7 @@ export const agentTurns = <Frame extends Paced, Flush>({
       return forAgent;
     },
     reply: (chat) => {
+      if (isNewsTurn(chat)) return newsReply();
       const number = ++turn;
       const text = lastUserLine(chat);
       const [who, name] = speakers.current();
@@ -417,10 +467,12 @@ export const agentTurns = <Frame extends Paced, Flush>({
       const cutOff = heardBefore !== null;
       emit('turn.ask', { turn: number, who, text, cutOff });
       const context = addressed.context();
+      let taken: Taken = { news: [], loud: false };
       const replies = (async function* () {
         const card = await cardFor(who);
         // Taken once the card is in, so news that came meanwhile goes too.
-        const news = takeNews();
+        taken = takeNews();
+        const news = taken.news;
         if (news.length > 0)
           emit('news.with_ask', { turn: number, items: news.length });
         yield* brain.ask(
@@ -448,34 +500,15 @@ export const agentTurns = <Frame extends Paced, Flush>({
         },
         now: time.now,
         spoke: addressed.said,
+        cancelled: (said) => putBack(taken, said),
       });
     },
     news: (items, speakUp) => {
-      pending = [...pending, ...items];
+      pending = [...pending, ...items].slice(-mostNews);
       if (speakUp && items.some(speaksUp)) loud = true;
       emit('news.pending', { items: pending.length, speakUp: loud });
     },
     newsWaiting: () => loud,
-    announcement: () => {
-      if (!loud) return undefined;
-      const news = takeNews();
-      const number = ++turn;
-      emit('news.say', { turn: number, items: news.length });
-      return replyStream<string>({
-        replies: brain.ask(number, sayContent(news, silent)),
-        turn: number,
-        brain,
-        emit,
-        // Said with the voice's own `say`, which takes text only: an empty
-        // chunk ends the segment, as the sentinel does in a reply.
-        flush: '',
-        working: (since) => {
-          workingSince = since;
-        },
-        now: time.now,
-        spoke: addressed.said,
-      });
-    },
     speak: (text, tts, userTalking) => {
       talking = userTalking;
       return withWorkingSound({
