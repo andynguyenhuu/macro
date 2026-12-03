@@ -484,7 +484,13 @@ button, each kind of missing value red and listed while both Creates stay
 off, one of the author's items in two places picked once for both, an Ask AI step's agent the viewer can't run required until picked (and
 kept when they can), a listed value scrolling to its flashed field, the top card's Create
 when every value was filled in, and Create once everything is filled in,
-posting no placeholder:
+posting no placeholder. Its `?view=update` page covers a template's new
+version offered to the owner of a routine made from it (the real offer over
+in-memory routes): the notice, Ignore (and a refused one coming back),
+nothing without an update or with sharing off, the review keeping the
+owner's values and requiring what is new, and Update routine accepting the
+version without creating a routine; `ROUTINE_TEMPLATE_UPDATE_SCREENSHOT_DIR`
+saves its screenshots:
 `bunx playwright test --config src/features/routines/browser-test/playwright.config.ts templates.browser.e2e.ts`.
 
 The video review player (the real `VideoReview` over a bundled clip and
