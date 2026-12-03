@@ -501,7 +501,7 @@ test('a real session replies through the brain (it needs an llm object to reply 
 test('a real session asked to speak up with news replies with the news, not the last line again', async () => {
   const asks: string[] = [];
   const session = new voice.AgentSession({ llm: new BrainLlm() });
-  const turns = agentTurns({
+  const turns: ConstructorParameters<typeof VoiceAgent>[0] = agentTurns({
     brain: stubBrain((content) => asks.push(content)),
     speakers: ann(1),
     addressing: addressing({ name: 'Sam' }),
@@ -517,7 +517,7 @@ test('a real session asked to speak up with news replies with the news, not the 
     .generateReply({ instructions: newsMarker, allowInterruptions: true })
     .waitForPlayout();
   expect(asks).toEqual([
-    'Ann [macro|a] says to you: can you hear me',
+    `Ann (${mention('macro|a')}) says to you: can you hear me`,
     sayContent([drawn], silent),
   ]);
   await session.close();
@@ -693,7 +693,7 @@ test('news whose reply is cut off before a word of it is said waits again, and s
   expect(turns.newsWaiting()).toBe(true);
   await read(turns.reply(userSays('sorry, go on')));
   expect(asks.at(-1)).toBe(
-    `${askNews([drawn])}\n\nAnn [macro|a] says to you: sorry, go on`
+    `${askNews([drawn])}\n\nAnn (${mention('macro|a')}) says to you: sorry, go on`
   );
 });
 
