@@ -385,10 +385,10 @@ network/resource-only Pulumi stacks; they do not host extra agent processes.
   5 s) does the work.
   `POST /internal/computers/{id}/retry` (same file, same key) retries a
   computer that gave up as the operator (`Event::OperatorRetry`).
-- The operator's image upgrade pass (every 10 s, development only:
-  `image_upgrades_allowed` in `src/computers.rs`) advances the one unfinished
-  image upgrade (`hosted_runtimes::domain::image_upgrade`), which the
-  Firecracker image rollout workflow records with the `image-upgrade` binary.
+- The operator's image upgrade pass (every 10 s, every environment) advances
+  the one unfinished image upgrade (`hosted_runtimes::domain::image_upgrade`),
+  which the Firecracker image rollout workflow records with the
+  `image-upgrade` binary.
 - The runtime update pass (every 10 s) and the release rollout pass (every
   30 s, `computers::release_rollout`) run in every environment; release
   channel rows decide what rolls, and with none nothing does. The rollout
