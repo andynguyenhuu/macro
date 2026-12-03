@@ -71,10 +71,10 @@ impl PgCallRepo {
             .max(0);
         let has_recording = call.egress_id.is_some();
         let recording_ready = call.recording_key.is_some();
-        let share_with_team = crate::domain::models::permitted_team_memory_intent(
-            call.channel_id,
-            call.share_with_team,
-        );
+        // A live Macro call enters team memory at archive only when it has a
+        // channel: standalone invitations and their records keep team sharing
+        // off. (Imports never pass through here; their owner shares them.)
+        let share_with_team = call.channel_id.is_some() && call.share_with_team;
         // Insert into call_records (including egress_id and any early recording keys).
         // The record keeps the same id as the original call.
         // The legacy column is still copied for older readers until it is
