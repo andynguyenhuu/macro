@@ -44,7 +44,6 @@ function Modal() {
       onOpenChange={() => {}}
       gates={{
         showCustomers: true,
-        showNotifications: false,
         showForYou: false,
         showCalls: true,
         showReviews: true,
@@ -91,9 +90,14 @@ describe('sidebar customization drag sorting', () => {
     expect(
       screen
         .getAllByRole('button', { name: /^Reorder / })
-        .slice(0, 3)
+        .slice(0, 4)
         .map((button) => button.getAttribute('aria-label'))
-    ).toEqual(['Reorder Email', 'Reorder Chat', 'Reorder Drive']);
+    ).toEqual([
+      'Reorder Notifications',
+      'Reorder Email',
+      'Reorder Chat',
+      'Reorder Drive',
+    ]);
     expect(screen.queryByRole('button', { name: 'Reorder Home' })).toBeNull();
     expect(appCollision).not.toHaveBeenCalled();
     expect(appDragEnd).not.toHaveBeenCalled();
