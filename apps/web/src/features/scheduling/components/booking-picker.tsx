@@ -1,6 +1,6 @@
 import { t } from '@app/lib/i18n';
 import { fireAndForget } from '@core/util/fireAndForget';
-import { Button, Spinner } from '@ui';
+import { Button, cn, Spinner } from '@ui';
 import {
   createEffect,
   createMemo,
@@ -28,6 +28,9 @@ import {
   guestWeekdayInitials,
 } from './booking-page-text';
 import { Field, TextArea, TextInput, TimeZoneInput } from './fields';
+
+// The app's phone touch target; desktop keeps the compact sizes.
+const phoneTapSize = 'touch:min-h-11';
 
 function finishTitle(state: FinishState) {
   return match(state)
@@ -194,6 +197,7 @@ export function BookingPicker(props: {
           <div class="mt-6">
             <Field label={t('bookingPage.yourTimeZone')}>
               <TimeZoneInput
+                class={phoneTapSize}
                 value={zone()}
                 disabled={locked()}
                 onChange={(value) => {
@@ -271,7 +275,7 @@ export function BookingPicker(props: {
                   <Button
                     type="button"
                     variant="ghost"
-                    class="self-start"
+                    class={cn('self-start', phoneTapSize)}
                     onClick={flow.back}
                     disabled={locked()}
                   >
@@ -287,6 +291,7 @@ export function BookingPicker(props: {
                   </div>
                   <Field label={t('bookingPage.name')}>
                     <TextInput
+                      class={phoneTapSize}
                       required
                       disabled={locked()}
                       autocomplete="name"
@@ -296,6 +301,7 @@ export function BookingPicker(props: {
                   </Field>
                   <Field label={t('bookingPage.email')}>
                     <TextInput
+                      class={phoneTapSize}
                       type="email"
                       disabled={locked()}
                       required
@@ -324,6 +330,7 @@ export function BookingPicker(props: {
                   <Button
                     type="submit"
                     variant="primary"
+                    class={phoneTapSize}
                     disabled={
                       (locked() && flow.finishState() !== 'paused') ||
                       props.preview
@@ -361,6 +368,7 @@ export function BookingPicker(props: {
                         tooltip={t('bookingPage.previousMonth')}
                         type="button"
                         variant="ghost"
+                        class={cn(phoneTapSize, 'touch:min-w-11')}
                         disabled={month() <= currentMonth()}
                         onClick={() => shiftMonth(-1)}
                       >
@@ -371,6 +379,7 @@ export function BookingPicker(props: {
                         tooltip={t('bookingPage.nextMonth')}
                         type="button"
                         variant="ghost"
+                        class={cn(phoneTapSize, 'touch:min-w-11')}
                         onClick={() => shiftMonth(1)}
                       >
                         ›
@@ -425,6 +434,7 @@ export function BookingPicker(props: {
                         type="button"
                         size="sm"
                         variant="ghost"
+                        class={phoneTapSize}
                         onClick={() => choose(date())}
                       >
                         {t('bookingPage.refresh')}
@@ -445,6 +455,7 @@ export function BookingPicker(props: {
                               <Button
                                 type="button"
                                 variant="secondary"
+                                class={phoneTapSize}
                                 onClick={() => flow.select(slot.startsAt)}
                               >
                                 {formatGuestTime(slot.startsAt, zone())}
@@ -470,6 +481,7 @@ export function BookingPicker(props: {
                           <Button
                             type="button"
                             variant="secondary"
+                            class={phoneTapSize}
                             onClick={() => {
                               // Try again unmounts while the day is read again,
                               // so the keyboard waits on Refresh.
