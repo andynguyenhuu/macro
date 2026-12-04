@@ -44,6 +44,7 @@ import { calendarKeys, RSVP_MUTATION_KEY } from './keys';
 import { invalidateCalendarEventPreviews } from './mention-preview';
 import {
   type CalendarOccurrencesData,
+  holdOccurrencePatch,
   invalidateCalendarOccurrences,
   snapshotOccurrenceViewports,
 } from './occurrences';
@@ -53,7 +54,7 @@ export type {
   UpdateCalendarEventRequest,
 } from '@service-calendar/generated/schemas';
 
-type CalendarMutationContext = { rollback: () => void };
+type CalendarMutationContext = { rollback: () => void; release: () => void };
 
 /**
  * Moves when a write starts patching the occurrence viewports. A refresh
@@ -66,7 +67,8 @@ let occurrenceWriteRevision = 0;
 /**
  * Optimistically rewrite every cached occurrence viewport (each visible
  * range is its own cache entry) and return a rollback that restores the
- * exact snapshots.
+ * exact snapshots. Reads that answer before the write settles keep the patch
+ * (`holdOccurrencePatch`); `release` once it settles.
  */
 async function patchOccurrenceCaches(
   update: (items: CalendarOccurrenceItem[]) => CalendarOccurrenceItem[]
@@ -75,9 +77,16 @@ async function patchOccurrenceCaches(
   await queryClient.cancelQueries({
     queryKey: calendarKeys.occurrences._def,
   });
-  const rollback = snapshotOccurrenceViewports(queryClient);
+  const restore = snapshotOccurrenceViewports(queryClient);
+  const held = holdOccurrencePatch(update);
   patchOccurrenceQueries(update);
-  return { rollback };
+  return {
+    rollback: () => {
+      held.drop();
+      restore();
+    },
+    release: held.release,
+  };
 }
 
 /**
@@ -537,7 +546,10 @@ export function useInviteCalendarEventGuestsMutation(
             )
           ),
         onError: (_error, _args, context) => context?.rollback(),
-        onSettled: (_data, _error, args) => refreshAfterWrite(args.eventId),
+        onSettled: (_data, _error, args, context) => {
+          context?.release();
+          refreshAfterWrite(args.eventId);
+        },
       },
       callbacks
     ),
@@ -732,7 +744,10 @@ export function useDeleteCalendarEventMutation(callbacks?: DeleteCallbacks) {
         onMutate: (args) =>
           patchOccurrenceCaches((items) => applyDeletion(items, args)),
         onError: (_error, _args, context) => context?.rollback(),
-        onSettled: (_data, _error, args) => refreshAfterWrite(args.eventId),
+        onSettled: (_data, _error, args, context) => {
+          context?.release();
+          refreshAfterWrite(args.eventId);
+        },
       },
       callbacks
     ),
@@ -888,7 +903,10 @@ export function useUpdateCalendarEventMutation(callbacks?: UpdateCallbacks) {
           );
         },
         onError: (_error, _args, context) => context?.rollback(),
-        onSettled: (_data, _error, args) => refreshAfterWrite(args.eventId),
+        onSettled: (_data, _error, args, context) => {
+          context?.release();
+          refreshAfterWrite(args.eventId);
+        },
       },
       callbacks
     ),

@@ -1,7 +1,9 @@
 import type { CacheHost, CalendarRangeCacheResult } from '@graphql-cache/index';
 import { parseCacheRevision } from '@graphql-cache/protocol';
+import { emailClient } from '@service-email/client';
 import type { CalendarRangeInput } from '@service-storage/graphql/generated/graphql';
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query';
+import { err, ok } from 'neverthrow';
 import { type Accessor, createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +19,7 @@ import {
   graphqlOccurrencePage,
 } from '../graphql/tests/fixtures';
 import { calendarKeys } from '../keys';
+import { useDeleteCalendarEventMutation } from '../mutations';
 import {
   snapshotOccurrenceViewports,
   useCalendarOccurrencesQuery,
@@ -755,5 +758,74 @@ describe('a cache change notice', () => {
       reads: 2,
       data: updatedData,
     });
+  });
+});
+
+describe('a change in the cache while a delete is out', () => {
+  /**
+   * The week on screen, holding one occurrence of a series, and the delete of
+   * that occurrence, which the test answers.
+   */
+  async function deleteDuringChange() {
+    const event = graphqlOccurrence();
+    const cache = { holdsDelete: false };
+    const { host, notify } = weekHost({
+      readWeek: async () => week(cache.holdsDelete ? [] : [event]),
+      records: [event],
+    });
+    const controller = behindController(host, async () => NO_CHANGES);
+    await controller.runDelta();
+    const provider = deferred<unknown>();
+    vi.mocked(emailClient.deleteCalendarEvent).mockReturnValue(
+      provider.promise as ReturnType<typeof emailClient.deleteCalendarEvent>
+    );
+    const { query, remove } = renderHook(() => ({
+      query: useCalendarOccurrencesQuery(() => ({ userId: 'user-1', range })),
+      remove: useDeleteCalendarEventMutation(),
+    }));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(query.data?.items).toHaveLength(1);
+
+    remove.mutate({
+      eventId: event.eventId,
+      scope: 'this_event',
+      recurrenceId: event.occurrenceKey,
+      occurrenceKey: query.data?.items[0]?.occurrence.occurrenceKey,
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(query.data?.items).toHaveLength(0);
+
+    // A change lands in the cache before the delete does, so the week is
+    // read again from a cache that still holds the event.
+    notify();
+    await vi.advanceTimersByTimeAsync(600);
+    return { query, provider, cache };
+  }
+
+  it('keeps the event off the week from the delete on', async () => {
+    const { query, provider, cache } = await deleteDuringChange();
+    expect(query.data?.items).toHaveLength(0);
+
+    cache.holdsDelete = true;
+    provider.resolve(ok({}));
+    await vi.advanceTimersByTimeAsync(600);
+    expect(query.data?.items).toHaveLength(0);
+  });
+
+  it('brings the event back when the delete is refused', async () => {
+    const { query, provider } = await deleteDuringChange();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      provider.resolve(
+        err([{ code: 'HTTP_ERROR' as const, message: 'provider says no' }])
+      );
+      await vi.advanceTimersByTimeAsync(600);
+      expect(query.data?.items.map((item) => item.event.id)).toEqual([
+        'event-1',
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
