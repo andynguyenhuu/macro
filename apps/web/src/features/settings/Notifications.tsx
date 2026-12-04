@@ -4,6 +4,7 @@ import { useFeatureFlag } from '@app/lib/analytics/posthog';
 import { toast } from '@core/component/Toast/Toast';
 import {
   enableAgentNotifications,
+  enableRoutineSharing,
   enableWhatsappLinked,
 } from '@core/constant/featureFlags';
 import { isNativeMobilePlatform } from '@core/mobile/isNativeMobilePlatform';
@@ -46,6 +47,7 @@ export function Notifications() {
   const [pushPending, setPushPending] = createSignal(false);
   const preferencesQuery = useNotificationTypePreferencesQuery();
   const agentNotifications = useFeatureFlag(enableAgentNotifications);
+  const routineSharing = useFeatureFlag(enableRoutineSharing);
   const whatsappLinked = useFeatureFlag(enableWhatsappLinked);
   const setTypeEnabled = useSetNotificationTypeEnabledMutation();
   const mutedEntitiesQuery = useMutedEntitiesQuery({ limit: 100 });
@@ -178,6 +180,7 @@ export function Notifications() {
                 each={listedNotificationEvents(group, {
                   agentNotifications: agentNotifications().enabled,
                   macroComputers: macroComputers().enabled,
+                  routineSharing: routineSharing().enabled,
                 })}
               >
                 {(event) => (
