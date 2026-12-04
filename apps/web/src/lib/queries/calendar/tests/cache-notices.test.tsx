@@ -1,3 +1,4 @@
+import { fireAndForget } from '@core/util/fireAndForget';
 import type { CacheHost, CalendarRangeCacheResult } from '@graphql-cache/index';
 import { parseCacheRevision } from '@graphql-cache/protocol';
 import { emailClient } from '@service-email/client';
@@ -7,6 +8,7 @@ import { err, ok } from 'neverthrow';
 import { type Accessor, createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetQueryAccountSession } from '../../auth/account-scope';
 import {
   CalendarMutationError,
   type QueuedCalendarDeleteAnswer,
@@ -930,5 +932,14 @@ describe('a change in the cache while a delete is out', () => {
     });
     await vi.advanceTimersByTimeAsync(600);
     expect(query.data?.items.map((item) => item.event.id)).toEqual(['event-1']);
+  });
+
+  // Last: a new sign-in stays in effect for the rest of the file.
+  it('stops holding a queued delete once someone signs in again', async () => {
+    const { query, readAgain } = await queuedDelete();
+
+    fireAndForget(resetQueryAccountSession(), 'test');
+    await readAgain();
+    expect(query.data?.items).toHaveLength(1);
   });
 });

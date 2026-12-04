@@ -19,6 +19,7 @@ import {
 } from '@tanstack/solid-query';
 import { type Result, ResultAsync } from 'neverthrow';
 import { type Accessor, createEffect, on, onCleanup, untrack } from 'solid-js';
+import { queryAccountSession } from '../auth/account-scope';
 import { cacheReadSummary, withinReadDeadline } from '../cache-read';
 import {
   markCalendarCacheUnsupported,
@@ -544,7 +545,12 @@ type OccurrencePatch = (
  * read tick at which the write settled: a read that began after it reads a
  * cache or server that holds the write.
  */
-type HeldPatch = { patch: OccurrencePatch; releasedAt?: number };
+type HeldPatch = {
+  patch: OccurrencePatch;
+  /** A write whose answer a sign-in never hears holds nothing past it. */
+  session: number;
+  releasedAt?: number;
+};
 
 const heldPatches = new Set<HeldPatch>();
 /** The read ticks at which the viewport reads still out began. */
@@ -555,7 +561,10 @@ function pruneReleasedPatches() {
   let oldest = Number.POSITIVE_INFINITY;
   for (const read of readsOut) oldest = Math.min(oldest, read.startedAt);
   for (const held of heldPatches) {
-    if (held.releasedAt !== undefined && held.releasedAt <= oldest)
+    if (
+      held.session !== queryAccountSession() ||
+      (held.releasedAt !== undefined && held.releasedAt <= oldest)
+    )
       heldPatches.delete(held);
   }
 }
@@ -569,7 +578,7 @@ function pruneReleasedPatches() {
  * a write that failed.
  */
 export function holdOccurrencePatch(patch: OccurrencePatch) {
-  const held: HeldPatch = { patch };
+  const held: HeldPatch = { patch, session: queryAccountSession() };
   heldPatches.add(held);
   return {
     release: () => {
@@ -594,6 +603,7 @@ async function withHeldPatches(
     const data = await read();
     let items = data.items;
     for (const held of heldPatches) {
+      if (held.session !== queryAccountSession()) continue;
       if (held.releasedAt === undefined || held.releasedAt > out.startedAt)
         items = held.patch(items);
     }
