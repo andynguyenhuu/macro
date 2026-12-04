@@ -7,6 +7,10 @@ import { err, ok } from 'neverthrow';
 import { type Accessor, createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  CalendarMutationError,
+  type QueuedCalendarDeleteAnswer,
+} from '../graphql/mutations';
 import { markCalendarCacheAnswered } from '../graphql/readiness';
 import {
   type CalendarChangesPage,
@@ -38,6 +42,8 @@ import {
 
 const mocks = vi.hoisted(() => ({
   directPage: vi.fn(),
+  answeringHost: undefined as object | undefined,
+  executeDelete: vi.fn(),
 }));
 
 let cacheHost: Accessor<CacheHost | undefined>;
@@ -50,7 +56,7 @@ vi.mock('@core/context/user', () => ({
 }));
 vi.mock('../graphql/flag', () => ({
   useGraphqlCalendarHost: () => () => cacheHost(),
-  answeringGraphqlCalendarHost: () => undefined,
+  answeringGraphqlCalendarHost: () => mocks.answeringHost,
   markCalendarCacheUnsupported: vi.fn(),
 }));
 vi.mock('@service-email/client', () => ({
@@ -66,6 +72,7 @@ vi.mock('@core/cross-tab/tab-leader', () => ({
 vi.mock('../graphql/mutations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../graphql/mutations')>()),
   trackCalendarCreateSettlements: () => () => {},
+  executeGraphqlDelete: (...args: unknown[]) => mocks.executeDelete(...args),
 }));
 vi.mock('../graphql/network', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../graphql/network')>()),
@@ -258,6 +265,7 @@ afterEach(() => {
   controllers = [];
   setActiveCalendarSyncController(undefined);
   mocks.directPage.mockReset();
+  mocks.answeringHost = undefined;
   visibility.mockRestore();
   vi.useRealTimers();
 });
@@ -762,30 +770,32 @@ describe('a cache change notice', () => {
 });
 
 describe('a change in the cache while a delete is out', () => {
-  /**
-   * The week on screen, holding one occurrence of a series, and the delete of
-   * that occurrence, which the test answers.
-   */
-  async function deleteDuringChange() {
-    const event = graphqlOccurrence();
-    const cache = { holdsDelete: false };
+  /** The week on screen, reading what `records` holds, and the delete. */
+  async function deletingWeek(records: Occurrence[]) {
     const { host, notify } = weekHost({
-      readWeek: async () => week(cache.holdsDelete ? [] : [event]),
-      records: [event],
+      readWeek: async () => week(records),
+      records,
     });
     const controller = behindController(host, async () => NO_CHANGES);
     await controller.runDelta();
-    const provider = deferred<unknown>();
-    vi.mocked(emailClient.deleteCalendarEvent).mockReturnValue(
-      provider.promise as ReturnType<typeof emailClient.deleteCalendarEvent>
-    );
     const { query, remove } = renderHook(() => ({
       query: useCalendarOccurrencesQuery(() => ({ userId: 'user-1', range })),
       remove: useDeleteCalendarEventMutation(),
     }));
     await vi.advanceTimersByTimeAsync(10);
     expect(query.data?.items).toHaveLength(1);
+    const readAgain = async () => {
+      notify();
+      await vi.advanceTimersByTimeAsync(600);
+    };
+    return { query, remove, readAgain };
+  }
 
+  /** Deletes the week's one occurrence of the series. */
+  async function deleteOccurrence(
+    event: Occurrence,
+    { query, remove }: Awaited<ReturnType<typeof deletingWeek>>
+  ) {
     remove.mutate({
       eventId: event.eventId,
       scope: 'this_event',
@@ -794,26 +804,44 @@ describe('a change in the cache while a delete is out', () => {
     });
     await vi.advanceTimersByTimeAsync(10);
     expect(query.data?.items).toHaveLength(0);
+  }
 
-    // A change lands in the cache before the delete does, so the week is
-    // read again from a cache that still holds the event.
-    notify();
-    await vi.advanceTimersByTimeAsync(600);
-    return { query, provider, cache };
+  function answerProviderWith() {
+    const provider = deferred<unknown>();
+    vi.mocked(emailClient.deleteCalendarEvent).mockReturnValue(
+      provider.promise as ReturnType<typeof emailClient.deleteCalendarEvent>
+    );
+    return provider;
   }
 
   it('keeps the event off the week from the delete on', async () => {
-    const { query, provider, cache } = await deleteDuringChange();
-    expect(query.data?.items).toHaveLength(0);
+    const event = graphqlOccurrence();
+    const records = [event];
+    const provider = answerProviderWith();
+    const shown = await deletingWeek(records);
+    await deleteOccurrence(event, shown);
 
-    cache.holdsDelete = true;
+    // A change lands in the cache before the delete does.
+    await shown.readAgain();
+    expect(shown.query.data?.items).toHaveLength(0);
+
+    records.length = 0;
     provider.resolve(ok({}));
     await vi.advanceTimersByTimeAsync(600);
-    expect(query.data?.items).toHaveLength(0);
+    expect(shown.query.data?.items).toHaveLength(0);
+
+    // Answered, the delete no longer decides what the week shows.
+    records.push(event);
+    await shown.readAgain();
+    expect(shown.query.data?.items).toHaveLength(1);
   });
 
-  it('brings the event back when the delete is refused', async () => {
-    const { query, provider } = await deleteDuringChange();
+  it('brings the event back when the delete fails', async () => {
+    const event = graphqlOccurrence();
+    const provider = answerProviderWith();
+    const shown = await deletingWeek([event]);
+    await deleteOccurrence(event, shown);
+    await shown.readAgain();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     try {
@@ -821,11 +849,86 @@ describe('a change in the cache while a delete is out', () => {
         err([{ code: 'HTTP_ERROR' as const, message: 'provider says no' }])
       );
       await vi.advanceTimersByTimeAsync(600);
-      expect(query.data?.items.map((item) => item.event.id)).toEqual([
+      expect(shown.query.data?.items.map((item) => item.event.id)).toEqual([
         'event-1',
       ]);
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it('keeps the event under its other calendar while one copy is deleted', async () => {
+    const event = graphqlOccurrence();
+    const records = [event];
+    const provider = answerProviderWith();
+    const shown = await deletingWeek(records);
+    const calendars = () =>
+      shown.query.data?.items.map((item) =>
+        item.event.sources?.map((copy) => copy.calendarId)
+      );
+
+    shown.remove.mutate({
+      eventId: event.eventId,
+      calendarId: 'calendar-1',
+      scope: 'all',
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(calendars()).toEqual([['calendar-2']]);
+
+    // The cache takes the delete before the server answers it.
+    records[0] = graphqlOccurrence({
+      event: {
+        ...event.event,
+        calendarId: 'calendar-2',
+        sources: event.event.sources.slice(1),
+      },
+    });
+    await shown.readAgain();
+    expect(calendars()).toEqual([['calendar-2']]);
+
+    provider.resolve(ok({}));
+    await vi.advanceTimersByTimeAsync(600);
+    expect(calendars()).toEqual([['calendar-2']]);
+  });
+
+  /**
+   * A delete the queue holds, on a week whose reads answer without it, as the
+   * server does when it wins the race with a slow cache read.
+   */
+  async function queuedDelete() {
+    const event = graphqlOccurrence();
+    const answer = deferred<QueuedCalendarDeleteAnswer>();
+    mocks.answeringHost = {};
+    mocks.executeDelete.mockResolvedValue({
+      kind: 'queued',
+      mutationUuid: 'mutation-1',
+      answer: answer.promise,
+    });
+    const shown = await deletingWeek([event]);
+    await deleteOccurrence(event, shown);
+    await vi.advanceTimersByTimeAsync(600);
+    await shown.readAgain();
+    expect(shown.query.data?.items).toHaveLength(0);
+    return { ...shown, answer };
+  }
+
+  it('keeps a queued delete off the week until the server answers it', async () => {
+    const { query, answer, readAgain } = await queuedDelete();
+
+    answer.resolve({ kind: 'committed' });
+    await vi.advanceTimersByTimeAsync(10);
+    await readAgain();
+    expect(query.data?.items).toHaveLength(1);
+  });
+
+  it('brings the event back when the server refuses a queued delete', async () => {
+    const { query, answer } = await queuedDelete();
+
+    answer.resolve({
+      kind: 'refused',
+      error: new CalendarMutationError('read only', 'read_only', false),
+    });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(query.data?.items.map((item) => item.event.id)).toEqual(['event-1']);
   });
 });
