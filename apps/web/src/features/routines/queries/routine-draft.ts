@@ -31,7 +31,11 @@ import type {
   RoutineTemplate,
   ScheduledAction,
 } from '@service-scheduled-action/generated/schemas';
-import { DEFAULT_RUN_VISIBILITY, type ScheduleDraft } from '../core/draft';
+import {
+  DEFAULT_RUN_VISIBILITY,
+  type DraftTemplate,
+  type ScheduleDraft,
+} from '../core/draft';
 import {
   type RoutineTarget,
   routineTargetSchema,
@@ -183,6 +187,7 @@ export function draftFromTemplateDraft(
       author: opened.template.author,
       updatedAt: opened.template.updated_at,
       references: withDraftIds(draft, opened.references),
+      version: opened.template.version,
     },
   };
 }
@@ -307,6 +312,23 @@ export class MissingMentionError extends Error {
   constructor() {
     super('Mention one of your own items, or delete each missing one.');
   }
+}
+
+/**
+ * What activating a template sends for a draft opened from it: the routine,
+ * and the template version the draft was built from, so a version shared
+ * while the page was open is still offered as an update.
+ */
+export function draftToActivation(
+  draft: ScheduleDraft & { template: DraftTemplate }
+): { templateId: string; version?: number; body: ActionConfiguration } {
+  return {
+    templateId: draft.template.id,
+    ...(draft.template.version === undefined
+      ? {}
+      : { version: draft.template.version }),
+    body: draftToCreateBody(draft),
+  };
 }
 
 export function draftToCreateBody(draft: ScheduleDraft): ActionConfiguration {
