@@ -22,6 +22,7 @@ import type { CalendarEventSourceContent } from '@service-storage/generated/sche
 import type { CalendarOccurrenceItem } from '@service-storage/generated/schemas/calendarOccurrenceItem';
 import type { EventTime } from '@service-storage/generated/schemas/eventTime';
 import { useMutation } from '@tanstack/solid-query';
+import { queryAccountSession } from '../auth/account-scope';
 import { answeringGraphqlCalendarHost } from './graphql/flag';
 import {
   CalendarMutationError,
@@ -79,13 +80,14 @@ let occurrenceWriteRevision = 0;
 async function patchOccurrenceCaches(
   update: (items: CalendarOccurrenceItem[]) => CalendarOccurrenceItem[]
 ): Promise<WeekPatchContext> {
+  const session = queryAccountSession();
   occurrenceWriteRevision += 1;
   await queryClient.cancelQueries({
     queryKey: calendarKeys.occurrences._def,
   });
   const restore = snapshotOccurrenceViewports(queryClient);
   patchOccurrenceQueries(update);
-  const held = holdOccurrencePatch(update);
+  const held = holdOccurrencePatch(update, session);
   return {
     rollback: () => {
       held.drop();
@@ -946,13 +948,16 @@ export function useUpdateCalendarEventMutation(callbacks?: UpdateCallbacks) {
         onMutate: (args) => {
           const patchesOneOccurrence =
             args.scope === 'this_event' && args.occurrenceKey !== undefined;
+          // Held over later answers: the copy it edits is chosen once.
+          let calendarId = args.calendarId;
           return patchOccurrenceCaches(
-            patchEventItems(args.eventId, (item) =>
-              patchesOneOccurrence &&
-              item.occurrence.occurrenceKey !== args.occurrenceKey
+            patchEventItems(args.eventId, (item) => {
+              calendarId ??= item.event.sources?.[0]?.calendarId;
+              return patchesOneOccurrence &&
+                item.occurrence.occurrenceKey !== args.occurrenceKey
                 ? item
-                : applyEventPatch(item, args)
-            )
+                : applyEventPatch(item, { ...args, calendarId });
+            })
           );
         },
         onError: (_error, _args, context) => context?.rollback(),

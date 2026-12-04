@@ -577,8 +577,11 @@ function pruneReleasedPatches() {
  * what the patch removed. `drop` takes the patch off every later answer, for
  * a write that failed.
  */
-export function holdOccurrencePatch(patch: OccurrencePatch) {
-  const held: HeldPatch = { patch, session: queryAccountSession() };
+export function holdOccurrencePatch(
+  patch: OccurrencePatch,
+  session = queryAccountSession()
+) {
+  const held: HeldPatch = { patch, session };
   heldPatches.add(held);
   return {
     release: () => {

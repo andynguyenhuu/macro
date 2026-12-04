@@ -25,7 +25,10 @@ import {
   graphqlOccurrencePage,
 } from '../graphql/tests/fixtures';
 import { calendarKeys } from '../keys';
-import { useDeleteCalendarEventMutation } from '../mutations';
+import {
+  useDeleteCalendarEventMutation,
+  useUpdateCalendarEventMutation,
+} from '../mutations';
 import {
   snapshotOccurrenceViewports,
   useCalendarOccurrencesQuery,
@@ -62,7 +65,11 @@ vi.mock('../graphql/flag', () => ({
   markCalendarCacheUnsupported: vi.fn(),
 }));
 vi.mock('@service-email/client', () => ({
-  emailClient: { listCalendars: vi.fn(), deleteCalendarEvent: vi.fn() },
+  emailClient: {
+    listCalendars: vi.fn(),
+    deleteCalendarEvent: vi.fn(),
+    updateCalendarEvent: vi.fn(),
+  },
 }));
 vi.mock('@service-storage/graphql-soup', () => ({
   getGraphqlSoupClient: () => ({ query: vi.fn() }),
@@ -932,6 +939,58 @@ describe('a change in the cache while a delete is out', () => {
     });
     await vi.advanceTimersByTimeAsync(600);
     expect(query.data?.items.map((item) => item.event.id)).toEqual(['event-1']);
+  });
+
+  it('keeps an edit on the copy it was made to', async () => {
+    const event = graphqlOccurrence();
+    const records = [event];
+    const { host, notify } = weekHost({
+      readWeek: async () => week(records),
+      records,
+    });
+    const controller = behindController(host, async () => NO_CHANGES);
+    await controller.runDelta();
+    const provider = deferred<unknown>();
+    vi.mocked(emailClient.updateCalendarEvent).mockReturnValue(
+      provider.promise as ReturnType<typeof emailClient.updateCalendarEvent>
+    );
+    const { query, update } = renderHook(() => ({
+      query: useCalendarOccurrencesQuery(() => ({ userId: 'user-1', range })),
+      update: useUpdateCalendarEventMutation(),
+    }));
+    await vi.advanceTimersByTimeAsync(10);
+    const titles = () =>
+      query.data?.items.map((item) =>
+        item.event.sources?.map((copy) => copy.title)
+      );
+
+    update.mutate({ eventId: event.eventId, patch: { title: 'Renamed' } });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(titles()).toEqual([['Renamed', 'Team standup']]);
+
+    // The edited copy leaves the calendar while the edit is out.
+    records[0] = graphqlOccurrence({
+      event: {
+        ...event.event,
+        calendarId: 'calendar-2',
+        title: 'Team standup',
+        sources: event.event.sources.slice(1),
+      },
+    });
+    notify();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(titles()).toEqual([['Team standup']]);
+    expect(query.data?.items[0]?.event.title).toBe('Team standup');
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      provider.resolve(
+        err([{ code: 'HTTP_ERROR' as const, message: 'provider says no' }])
+      );
+      await vi.advanceTimersByTimeAsync(600);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   // Last: a new sign-in stays in effect for the rest of the file.
