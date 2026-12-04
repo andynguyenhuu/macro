@@ -78,8 +78,8 @@ async function patchOccurrenceCaches(
     queryKey: calendarKeys.occurrences._def,
   });
   const restore = snapshotOccurrenceViewports(queryClient);
-  const held = holdOccurrencePatch(update);
   patchOccurrenceQueries(update);
+  const held = holdOccurrencePatch(update);
   return {
     rollback: () => {
       held.drop();
