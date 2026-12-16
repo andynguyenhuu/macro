@@ -87,8 +87,7 @@ Components, styling, and interaction conventions.
 - **FE-54** Decide mobile behavior deliberately. A UI change lands in the
   desktop view unless the task says otherwise; edit a file in `views/mobile/`
   file only on purpose, so a desktop feature is absent on mobile until someone
-  adds it there. Unless the change makes it obvious, ask the user how it
-  should look and behave on mobile, then follow [`mobile.md`](mobile.md).
+  adds it there. For in-scope mobile work, follow [mobile.md](mobile.md), check the nearest pattern and ask only on material ambiguity.
 - **FE-55** See [`testing.md`](testing.md) and the `writing-typescript-unit-tests`
   skill: keep `.test.tsx` rare (unmocked `@ui` primitives or stateful DOM
   controls only, zero `vi.mock()`), extract feature logic into pure `.test.ts`,

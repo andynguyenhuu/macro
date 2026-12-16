@@ -90,7 +90,7 @@ Real files live in `.agents/`; tool-specific directories only symlink to it.
 - When the user gives improvement advice that applies beyond the current task, update the agent guidance it belongs in, in the same change (see **Keeping guidance current**).
 - Disagree when they're wrong. No flattery.
 - Answer simple questions directly.
-- For UI work, ask how it should behave on mobile unless that's obvious.
+- Check the nearest mobile pattern and narrow viewport first. Ask only if a consequential choice remains.
 - Ground UI proposals and prototypes in the existing Macro app screens and
   design system, preserving its shell, typography, controls, and spacing.
 - Treat an approved UI proposal followed by a PR request as a request to
